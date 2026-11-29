@@ -39,35 +39,39 @@ static void vbe_write(uint16_t index, uint16_t value)
 }
 
 /* 5x7 console glyphs, expanded to 2x2 framebuffer pixels. */
+#define GLYPH(a,b,c,d,e,f,g) \
+    (((uint64_t)(a) << 30) | ((uint64_t)(b) << 25) | ((uint64_t)(c) << 20) | \
+     ((uint64_t)(d) << 15) | ((uint64_t)(e) << 10) | ((uint64_t)(f) << 5) | (uint64_t)(g))
 static uint64_t glyph(unsigned char c)
 {
     if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
     switch (c) {
-    case 'A': return 0x1f11111f11ull; case 'B': return 0x1e111e111eull;
-    case 'C': return 0x1f1010101full; case 'D': return 0x1e1111111eull;
-    case 'E': return 0x1f101e101full; case 'F': return 0x1f101e1010ull;
-    case 'G': return 0x1f1013171full; case 'H': return 0x11111f1111ull;
-    case 'I': return 0x1f0404041full; case 'J': return 0x070202121eull;
-    case 'K': return 0x1112141211ull; case 'L': return 0x101010101full;
-    case 'M': return 0x111b151111ull; case 'N': return 0x1119151311ull;
-    case 'O': return 0x0e1111110eull; case 'P': return 0x1e111e1010ull;
-    case 'Q': return 0x0e1111150eull; case 'R': return 0x1e111e1211ull;
-    case 'S': return 0x0f100e011eull; case 'T': return 0x1f04040404ull;
-    case 'U': return 0x111111110eull; case 'V': return 0x1111110a04ull;
-    case 'W': return 0x1111151b11ull; case 'X': return 0x110a040a11ull;
-    case 'Y': return 0x110a040404ull; case 'Z': return 0x1f0204081full;
-    case '0': return 0x0e1315150eull; case '1': return 0x041404041full;
-    case '2': return 0x0e1102041full; case '3': return 0x1e0106111eull;
-    case '4': return 0x02060a1f0202ull; case '5': return 0x1f101e011eull;
-    case '6': return 0x0e101e111eull; case '7': return 0x1f01020408ull;
-    case '8': return 0x0e110e110eull; case '9': return 0x0f111f010eull;
-    case ':': return 0x0004000400ull; case '.': return 0x0000000004ull;
-    case '-': return 0x00001f0000ull; case '_': return 0x000000001full;
-    case '/': return 0x0102040810ull; case '>': return 0x1008040810ull;
-    case '(': return 0x0204080802ull; case ')': return 0x0804020408ull;
+    case 'A': return GLYPH(14,17,17,31,17,17,17); case 'B': return GLYPH(30,17,17,30,17,17,30);
+    case 'C': return GLYPH(15,16,16,16,16,16,15); case 'D': return GLYPH(30,17,17,17,17,17,30);
+    case 'E': return GLYPH(31,16,16,30,16,16,31); case 'F': return GLYPH(31,16,16,30,16,16,16);
+    case 'G': return GLYPH(15,16,16,23,17,17,15); case 'H': return GLYPH(17,17,17,31,17,17,17);
+    case 'I': return GLYPH(31,4,4,4,4,4,31); case 'J': return GLYPH(7,2,2,2,18,18,12);
+    case 'K': return GLYPH(17,18,20,24,20,18,17); case 'L': return GLYPH(16,16,16,16,16,16,31);
+    case 'M': return GLYPH(17,27,21,17,17,17,17); case 'N': return GLYPH(17,25,21,19,17,17,17);
+    case 'O': return GLYPH(14,17,17,17,17,17,14); case 'P': return GLYPH(30,17,17,30,16,16,16);
+    case 'Q': return GLYPH(14,17,17,17,21,18,13); case 'R': return GLYPH(30,17,17,30,20,18,17);
+    case 'S': return GLYPH(15,16,16,14,1,1,30); case 'T': return GLYPH(31,4,4,4,4,4,4);
+    case 'U': return GLYPH(17,17,17,17,17,17,14); case 'V': return GLYPH(17,17,17,17,17,10,4);
+    case 'W': return GLYPH(17,17,17,17,21,27,17); case 'X': return GLYPH(17,17,10,4,10,17,17);
+    case 'Y': return GLYPH(17,17,10,4,4,4,4); case 'Z': return GLYPH(31,1,2,4,8,16,31);
+    case '0': return GLYPH(14,17,19,21,25,17,14); case '1': return GLYPH(4,12,4,4,4,4,14);
+    case '2': return GLYPH(14,17,1,2,4,8,31); case '3': return GLYPH(30,1,1,14,1,1,30);
+    case '4': return GLYPH(2,6,10,18,31,2,2); case '5': return GLYPH(31,16,16,30,1,1,30);
+    case '6': return GLYPH(14,16,16,30,17,17,14); case '7': return GLYPH(31,1,2,4,8,8,8);
+    case '8': return GLYPH(14,17,17,14,17,17,14); case '9': return GLYPH(14,17,17,15,1,1,14);
+    case ':': return GLYPH(0,4,4,0,4,4,0); case '.': return GLYPH(0,0,0,0,0,6,6);
+    case '-': return GLYPH(0,0,0,31,0,0,0); case '_': return GLYPH(0,0,0,0,0,0,31);
+    case '/': return GLYPH(1,2,4,8,16,0,0); case '>': return GLYPH(16,8,4,2,4,8,16);
+    case '(': return GLYPH(2,4,8,8,8,4,2); case ')': return GLYPH(8,4,2,2,2,4,8);
     default: return 0;
     }
 }
+#undef GLYPH
 static void draw_glyph(int x, int y, unsigned char c, uint32_t color)
 {
     uint64_t bits = glyph(c);

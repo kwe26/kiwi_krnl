@@ -124,11 +124,12 @@ $(B)/kiwi64.elf: $(K64OBJ) kernel/x64/linker.ld
 $(B)/kiwi64.boot: $(B)/kiwi64.elf
 	objcopy -O elf32-i386 $< $@
 
-run64: $(B)/kiwi64.boot
-	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -serial stdio -no-reboot
+# The normal x64 boot target now starts KJS through the i386 compatibility ABI.
+run64: $(B)/kiwi64.boot $(B)/root/bin/kjs
+	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -initrd $(B)/root/bin/kjs -serial stdio -no-reboot
 
-run64-nox: $(B)/kiwi64.boot
-	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -display none -serial stdio -no-reboot
+run64-nox: $(B)/kiwi64.boot $(B)/root/bin/kjs
+	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -initrd $(B)/root/bin/kjs -display none -serial stdio -no-reboot
 
 # Loads a real static ELF32 test through the x64 compatibility loader.
 run64-compat: $(B)/kiwi64.boot $(B)/root/home/linux-hello
