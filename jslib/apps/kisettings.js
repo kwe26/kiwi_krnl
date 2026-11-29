@@ -338,7 +338,8 @@ export default {
             } else if (cur === 'drivers') {
                 drvList.setRows(drv.list().map(d => {
                     const st = drv.status(d.name);
-                    return { name: d.name, icon: 'chip', cells: [d.name, d.type || '-', st.running ? 'running' : 'stopped', st.pid || '-', d.description || ''] };
+                    const name = d.name === 'zramd' && u.machine.startsWith('x86_64') ? 'zramd (i686)' : d.name;
+                    return { name: d.name, icon: 'chip', cells: [name, d.type || '-', st.running ? 'running' : 'stopped', st.pid || '-', d.description || ''] };
                 }));
                 const r = drvList.selectedRow;
                 drvInfo.set(r ? `${r.name}: ${drv.find(r.name).exec}` : 'Select a driver to start, stop or test.');

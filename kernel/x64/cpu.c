@@ -150,12 +150,14 @@ static uint32_t compat_nfiles;
 static struct compat_fd_ent fds[16];
 static struct compat_pipe pipes[4];
 struct compat_overlay {
-    int used;
+    int used, deleted;
     char path[256];
     uint32_t len;
     uint8_t data[65536];
 };
 static struct compat_overlay overlay[12];
+struct compat_dir_overlay { int used; char path[256]; };
+static struct compat_dir_overlay overlay_dirs[12];
 static char compat_cwd[256] = "/";
 static int compat_tty_raw;
 static int compat_bundle;
@@ -314,7 +316,7 @@ static int overlay_create(const char *path, int copy_bundle)
     if (oi >= 0) return oi;
     for (oi = 0; oi < 12 && overlay[oi].used; oi++);
     if (oi == 12) return -1;
-    overlay[oi].used = 1; overlay[oi].len = 0;
+    overlay[oi].used = 1; overlay[oi].deleted = 0; overlay[oi].len = 0;
     uint32_t j = 0;
     while (path[j] && j < sizeof(overlay[oi].path) - 1) {
         overlay[oi].path[j] = path[j]; j++;
@@ -342,6 +344,12 @@ static int compat_find_file(const char *norm)
 static int compat_is_dir(const char *norm)
 {
     if (norm[0] == '/' && norm[1] == 0) return 1;
+    for (int i = 0; i < 12; i++) {
+        if (!overlay_dirs[i].used) continue;
+        uint32_t j = 0;
+        while (norm[j] == overlay_dirs[i].path[j] && norm[j]) j++;
+        if (!norm[j] && !overlay_dirs[i].path[j]) return 1;
+    }
     uint32_t nlen = 0;
     while (norm[nlen]) nlen++;
     for (uint32_t i = 0; i < compat_nfiles; i++) {
@@ -857,6 +865,28 @@ int32_t x64_compat_syscall(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint3
         }
         return 0;
     }
+    if (n == 15) { /* mkdir: create an ephemeral compatibility directory */
+        char norm[256];
+        compat_norm_path((const char *)(uintptr_t)a, norm, sizeof(norm));
+        if (compat_is_dir(norm) || compat_find_file(norm) >= 0) return -17;
+        for (int i = 0; i < 12; i++) if (!overlay_dirs[i].used) {
+            overlay_dirs[i].used = 1;
+            uint32_t j = 0; while (norm[j] && j < 255) { overlay_dirs[i].path[j] = norm[j]; j++; }
+            overlay_dirs[i].path[j] = 0;
+            return 0;
+        }
+        return -28;
+    }
+    if (n == 16) { /* unlink/rm: hide a bundled file or remove an overlay */
+        char norm[256];
+        compat_norm_path((const char *)(uintptr_t)a, norm, sizeof(norm));
+        int oi = overlay_find(norm);
+        if (oi < 0) oi = overlay_create(norm, 0);
+        if (oi < 0) return -28;
+        overlay[oi].deleted = 1;
+        overlay[oi].len = 0;
+        return 0;
+    }
     if (n == 5) {
         char norm[256];
         compat_norm_path((const char *)(uintptr_t)a, norm, sizeof(norm));
@@ -875,6 +905,7 @@ int32_t x64_compat_syscall(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint3
         }
         int writable = (b & 3u) != 0 || (b & (0x40u | 0x200u | 0x400u));
         int oidx = overlay_find(norm);
+        if (oidx >= 0 && overlay[oidx].deleted) return -2;
         int is_dir = compat_is_dir(norm);
         int fidx = is_dir ? -1 : compat_find_file(norm);
         if (writable && !is_dir) {

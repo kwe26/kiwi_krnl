@@ -32,7 +32,7 @@ export function list() {
         c.name ??= e.name.slice(0, -5);
         c.autostart = c.autostart === 'yes';
         return c;
-    }).filter(c => x64 ? c.arch === 'x64' : c.arch !== 'x64');
+    }).filter(c => x64 ? (c.arch === 'x64' || c.name === 'zramd') : c.arch !== 'x64');
 }
 
 export function find(name) {
