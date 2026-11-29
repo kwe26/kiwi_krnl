@@ -2,19 +2,12 @@
 .code64
 .global x64_interrupt_return
 .type x64_interrupt_return,@function
-/* No IRQs are enabled at the graphical checkpoint. This default gate only
- * provides a valid interrupt descriptor while per-vector trap stubs are
- * introduced with the scheduler and compatibility process loader. */
 x64_interrupt_return:
     iretq
 
 .global x64_enter_compat
 .type x64_enter_compat,@function
-/* void x64_enter_compat(uint32_t eip, uint32_t esp). */
 x64_enter_compat:
-    /* Compatibility mode retains DS/ES/FS/GS segmentation.  A simple
-     * syscall-only test never touched them, but normal i386 C (including
-     * KJS) needs the ring-3 data selector before its first memory access. */
     mov $0x33, %ax
     mov %ax, %ds
     mov %ax, %es
@@ -28,91 +21,91 @@ x64_enter_compat:
     iretq
 
 .global x64_compat_int80
-.extern x64_console_byte
-.extern x64_compat_brk
-.extern x64_compat_brk_floor
-.extern x64_compat_brk_limit
+.extern x64_compat_syscall
 .type x64_compat_int80,@function
-/* The first compat syscall service: write(1, buffer, count) and exit().
- * It is enough to prove that a real loaded ELF can execute and that the
- * existing i386 ABI reaches the x64 kernel. */
+/* Translate the unmodified i386 register ABI into the x64 C dispatcher.
+ * Every i386 general-purpose register except eax (the return value) is
+ * restored before iretq. */
 x64_compat_int80:
-    cmp $4, %eax
-    je 1f
-    cmp $1, %eax
-    je 3f
-    cmp $10, %eax
-    je 5f
-    mov $-38, %eax
-    iretq
-1:  push %rsi
-    push %rdx
-    push %rcx
-    push %r8
-    mov %edx, %r8d
-    mov %ecx, %esi
-    mov %edx, %ecx
-2:  test %ecx, %ecx
-    jz 4f
-    movb (%rsi), %al
-    mov $0x3f8, %dx
-    out %al, (%dx)
-    /* The C framebuffer helper may clobber all SysV volatile registers;
-     * preserve the i386 syscall register state across this mirror call. */
+    push %rdi
     push %rsi
     push %rdx
     push %rcx
     push %r8
-    push %rdi
-    movzbl %al, %edi
-    call x64_console_byte
-    pop %rdi
+    push %r9
+    push %r10
+    push %r11
+    mov %esi, %r8d
+    mov %eax, %edi
+    mov %ebx, %esi
+    mov %ecx, %r9d
+    mov %edx, %ecx
+    mov %r9d, %edx
+    call x64_compat_syscall
+    pop %r11
+    pop %r10
+    pop %r9
     pop %r8
     pop %rcx
     pop %rdx
     pop %rsi
-    inc %rsi
-    dec %ecx
-    jmp 2b
-4:  mov %r8d, %eax
-    pop %r8
-    pop %rcx
-    pop %rdx
-    pop %rsi
-    iretq
-/* i386 sbrk(increment): the loader already maps its 2 MiB user window. */
-5:  push %rcx
-    mov x64_compat_brk(%rip), %eax
-    mov %eax, %ecx
-    add %ebx, %ecx
-    jc 6f
-    cmp x64_compat_brk_floor(%rip), %ecx
-    jb 6f
-    cmp x64_compat_brk_limit(%rip), %ecx
-    ja 6f
-    mov %ecx, x64_compat_brk(%rip)
-    pop %rcx
-    iretq
-6:  mov $-12, %eax
-    pop %rcx
-    iretq
-3:  movb $69, %al
-    mov $0x3f8, %dx
-    out %al, (%dx)
-    push %rdi
-    movzbl %al, %edi
-    call x64_console_byte
     pop %rdi
-    cli
-7:  hlt
-    jmp 7b
+    iretq
 
 .global x64_compat_fault
+.extern x64_sod64_panic
 .type x64_compat_fault,@function
 x64_compat_fault:
-    movb $70, %al
-    mov $0x3f8, %dx
-    out %al, (%dx)
+    mov $13, %rdi
+    mov (%rsp), %rsi
+    mov %cr2, %rdx
+    call x64_sod64_panic
     cli
-8:  hlt
-    jmp 8b
+1:  hlt
+    jmp 1b
+
+.global x64_fault_vec14
+.type x64_fault_vec14,@function
+x64_fault_vec14:
+    mov $14, %rdi
+    mov 8(%rsp), %rsi
+    mov %cr2, %rdx
+    call x64_sod64_panic
+    cli
+2:  hlt
+    jmp 2b
+
+.global x64_run_compat_child
+.type x64_run_compat_child,@function
+x64_run_compat_child:
+    push %rbx
+    push %rbp
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    mov %rsp, (%rdx)
+    mov %rsp, (%rcx)
+    mov $0x33, %ax
+    mov %ax, %ds
+    mov %ax, %es
+    mov %ax, %fs
+    mov %ax, %gs
+    pushq $0x33
+    pushq %rsi
+    pushq $0x202
+    pushq $0x2b
+    pushq %rdi
+    iretq
+
+.global x64_leave_compat_child
+.type x64_leave_compat_child,@function
+x64_leave_compat_child:
+    mov %rdi, %rsp
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %r12
+    pop %rbp
+    pop %rbx
+    ret

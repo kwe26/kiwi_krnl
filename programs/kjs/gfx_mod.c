@@ -408,6 +408,83 @@ static JSValue g_wallpaperPatterns(JSContext *ctx, JSValueConst this, int argc, 
     return a;
 }
 
+static JSValue g_drawPng(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    int ok = 0;
+    WITH_STR(0, path, ok = gfx_draw_png(S, path, A(1), A(2), argc > 3 ? A(3) : 0, argc > 4 ? A(4) : 0) == 0);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue g_gpuControl(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+#ifdef KJS_HOST
+    (void)argc; (void)argv;
+    return JS_NewInt32(ctx, -1);
+#else
+    return JS_NewInt32(ctx, gfx_gpu_control(A(0)));
+#endif
+}
+
+static JSValue g_glClear(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+#ifndef KJS_HOST
+    gfx_gl_clear(S, (gfx_color)A(0));
+#else
+    (void)argc; (void)argv;
+#endif
+    return JS_UNDEFINED;
+}
+
+static JSValue g_glBegin(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+#ifndef KJS_HOST
+    gfx_gl_begin(argc > 0 ? A(0) : 4);
+#else
+    (void)argc; (void)argv;
+#endif
+    return JS_UNDEFINED;
+}
+
+static JSValue g_glColor(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+#ifndef KJS_HOST
+    gfx_gl_color(A(0), A(1), A(2));
+#else
+    (void)argc; (void)argv;
+#endif
+    return JS_UNDEFINED;
+}
+
+static JSValue g_glVertex(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+#ifndef KJS_HOST
+    gfx_gl_vertex(A(0), A(1), argc > 2 ? A(2) : 0);
+#else
+    (void)argc; (void)argv;
+#endif
+    return JS_UNDEFINED;
+}
+
+static JSValue g_glEnd(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+#ifndef KJS_HOST
+    gfx_gl_end(S);
+#else
+    (void)argc; (void)argv;
+#endif
+    return JS_UNDEFINED;
+}
+
+static JSValue g_glInfo(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    (void)argc; (void)argv;
+#ifdef KJS_HOST
+    return JS_NewString(ctx, "host-none");
+#else
+    return JS_NewString(ctx, gfx_gl_info());
+#endif
+}
+
 static const JSCFunctionListEntry gfx_funcs[] = {
     JS_CFUNC_DEF("open", 2, g_open),
     JS_CFUNC_DEF("close", 0, g_close),
@@ -452,6 +529,14 @@ static const JSCFunctionListEntry gfx_funcs[] = {
     JS_CFUNC_DEF("wallpaperDraw", 4, g_wallpaperDraw),
     JS_CFUNC_DEF("wallpaperPatterns", 0, g_wallpaperPatterns),
     JS_CFUNC_DEF("wallpaperPreview", 5, g_wallpaperPreview),
+    JS_CFUNC_DEF("drawPng", 5, g_drawPng),
+    JS_CFUNC_DEF("gpuControl", 1, g_gpuControl),
+    JS_CFUNC_DEF("glClear", 1, g_glClear),
+    JS_CFUNC_DEF("glBegin", 1, g_glBegin),
+    JS_CFUNC_DEF("glColor", 3, g_glColor),
+    JS_CFUNC_DEF("glVertex", 3, g_glVertex),
+    JS_CFUNC_DEF("glEnd", 0, g_glEnd),
+    JS_CFUNC_DEF("glInfo", 0, g_glInfo),
     JS_PROP_INT32_DEF("FONT_W", GFX_FONT_W, 0),
     JS_PROP_INT32_DEF("FONT_H", GFX_FONT_H, 0),
     JS_PROP_INT32_DEF("BOLD", GFX_BOLD, 0),

@@ -356,9 +356,18 @@ try {
     for (const id of startupRaw.split(',').map(s => s.trim()).filter(Boolean)) {
         desk.launch(id);
     }
-    desk.run();
+    for (;;) {
+        try {
+            desk.run();
+            break;
+        } catch (err) {
+            if (!desk.isProtectedMode()) throw err;
+            desk.handleException('Deskie', err);
+        }
+    }
 } catch (e) {
     gfx.close();
-    sys.writeFile('/dev/kmsg', 'Deskie: ' + e.message + '\n');
+    try { sys.writeFile('/dev/kmsg', 'Deskie: ' + e.message + '\n'); } catch {}
+    sys.write(2, 'Deskie: ' + e.message + '\n');
     sys.exit(1);
 }

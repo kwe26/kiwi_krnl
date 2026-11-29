@@ -20,6 +20,20 @@
 #define GPU_REGISTER_DRIVER 0x4709
 #define GPU_DRIVER_PID      0x470a
 #define GPU_BACKDROP        0x470b
+#define GPU_CONTROL         0x470c /* 0=stop, 1=start, 2=crash */
+#define GPU_GL_DRAW         0x470d /* struct kiwi_gpu_gl * */
+
+struct kiwi_gpu_gl_vert {
+    int32_t x, y, z;               /* screen x, y; fixed-point z */
+    uint32_t color;                /* 0xRRGGBB */
+};
+
+struct kiwi_gpu_gl {
+    uint32_t *px;
+    uint32_t stride, width, height;
+    uint32_t nverts, flags;        /* bit 0: clear zbuf, bit 1: gouraud, bit 2: depth test */
+    struct kiwi_gpu_gl_vert *verts;
+};
 
 struct kiwi_gpu_backdrop {
     uint32_t *pixels;

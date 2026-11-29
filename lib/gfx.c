@@ -353,12 +353,38 @@ void gfx_fill(gfx_surface *s, int x, int y, int w, int h, gfx_color c)
 
 int gfx_gpu_driver_pid(void)
 {
-    return gpu_fd < 0 ? 0 : ioctl(gpu_fd, GPU_DRIVER_PID, 0);
+    if (gpu_fd >= 0) return ioctl(gpu_fd, GPU_DRIVER_PID, 0);
+    int fd = open("/dev/gpu0", O_RDWR);
+    if (fd < 0) return 0;
+    int pid = ioctl(fd, GPU_DRIVER_PID, 0);
+    close(fd);
+    return pid;
 }
 
 int gfx_gpu_driver_active(void)
 {
     return gfx_gpu_driver_pid() > 0;
+}
+
+int gfx_gpu_control(int cmd)
+{
+    if (gpu_fd >= 0) return ioctl(gpu_fd, GPU_CONTROL, (uint32_t)cmd);
+    int fd = open("/dev/gpu0", O_RDWR);
+    if (fd < 0) return -1;
+    int r = ioctl(fd, GPU_CONTROL, (uint32_t)cmd);
+    close(fd);
+    return r;
+}
+
+int gfx_gpu_gl_draw(gfx_surface *s, struct kiwi_gpu_gl_vert *verts, uint32_t nverts, uint32_t flags)
+{
+    if (!s || !s->px || !verts || nverts < 3) return -1;
+    int fd = gpu_fd >= 0 ? gpu_fd : open("/dev/gpu0", O_RDWR);
+    if (fd < 0) return -1;
+    struct kiwi_gpu_gl gl = { s->px, (uint32_t)s->stride, (uint32_t)s->w, (uint32_t)s->h, nverts, flags, verts };
+    int r = ioctl(fd, GPU_GL_DRAW, &gl);
+    if (gpu_fd < 0) close(fd);
+    return r;
 }
 
 int gfx_gpu_backdrop(gfx_surface *s, gfx_color top, gfx_color bottom)

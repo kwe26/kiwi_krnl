@@ -219,7 +219,9 @@ int gfx_wallpaper(gfx_surface *s, const char *spec)
                 return 0;
             }
     if (!strncmp(spec, "image:", 6)) {
-        gfx_surface *img = gfx_load_bmp(spec + 6);
+        const char *p = spec + 6;
+        size_t plen = strlen(p);
+        gfx_surface *img = (plen > 4 && !strcasecmp(p + plen - 4, ".png")) ? gfx_load_png(p) : gfx_load_bmp(p);
         if (img) {
             cover(s, img);
             gfx_surface_free(img);

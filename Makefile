@@ -96,7 +96,7 @@ kernel: $(B)/kiwi.elf
 # process and syscall paths are ported.
 K64FLAGS := -m64 -std=gnu11 -O2 -g -nostdinc -ffreestanding -fno-pie -fno-pic \
            -fno-stack-protector -fcf-protection=none -mgeneral-regs-only -Iinclude -Wall -Wextra
-K64OBJ := $(B)/k64/boot.o $(B)/k64/trap.o $(B)/k64/cpu.o $(B)/k64/main.o
+K64OBJ := $(B)/k64/boot.o $(B)/k64/trap.o $(B)/k64/cpu.o $(B)/k64/main.o $(B)/k64/gpu64.o
 
 kernel64: $(B)/kiwi64.elf
 
@@ -116,6 +116,10 @@ $(B)/k64/main.o: kernel/x64/main.c
 	@mkdir -p $(dir $@)
 	$(CC) $(K64FLAGS) -c $< -o $@
 
+$(B)/k64/gpu64.o: kernel/x64/gpu64.c
+	@mkdir -p $(dir $@)
+	$(CC) $(K64FLAGS) -c $< -o $@
+
 $(B)/kiwi64.elf: $(K64OBJ) kernel/x64/linker.ld
 	$(LD) -m elf_x86_64 -T kernel/x64/linker.ld -o $@ $(K64OBJ)
 
@@ -125,11 +129,11 @@ $(B)/kiwi64.boot: $(B)/kiwi64.elf
 	objcopy -O elf32-i386 $< $@
 
 # The normal x64 boot target now starts KJS through the i386 compatibility ABI.
-run64: $(B)/kiwi64.boot $(B)/root/bin/kjs
-	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -initrd $(B)/root/bin/kjs -serial stdio -no-reboot
+run64: $(B)/kiwi64.boot $(B)/compat-kjs.bundle
+	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -initrd $(B)/compat-kjs.bundle -serial stdio -no-reboot
 
-run64-nox: $(B)/kiwi64.boot $(B)/root/bin/kjs
-	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -initrd $(B)/root/bin/kjs -display none -serial stdio -no-reboot
+run64-nox: $(B)/kiwi64.boot $(B)/compat-kjs.bundle
+	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -initrd $(B)/compat-kjs.bundle -display none -serial stdio -no-reboot
 
 # Loads a real static ELF32 test through the x64 compatibility loader.
 run64-compat: $(B)/kiwi64.boot $(B)/root/home/linux-hello

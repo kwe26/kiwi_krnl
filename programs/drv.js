@@ -7,9 +7,24 @@
 import * as sys from 'sys';
 import drv from 'drv';
 
-const [cmd = 'list', name] = sys.argv.slice(1);
+const [cmd = 'list', name, arg2] = sys.argv.slice(1);
 const out = (s) => sys.write(1, s + '\n');
 try {
+    const runAction = (act, target) => {
+        if (act === 'start') out(`${target}: started, pid ${drv.start(target)}`);
+        else if (act === 'stop') out(drv.stop(target) ? `${target}: stopped` : `${target}: was not running`);
+        else if (act === 'restart') { drv.stop(target); out(`${target}: restarted, pid ${drv.start(target)}`); }
+        else if (act === 'crash') { drv.crash(target); out(`${target}: crashed`); }
+        else if (act === 'status') {
+            const st = drv.status(target);
+            out(`${st.name}: ${st.running ? `running (pid ${st.pid})` : 'stopped'}`);
+            out(`  ${st.description || ''}`);
+            out(`  exec ${st.exec}, type ${st.type || '-'}, autostart ${st.autostart ? 'yes' : 'no'}`);
+        } else {
+            out('usage: drv [list | start NAME | stop NAME | restart NAME | crash NAME | status NAME | control NAME ACTION]');
+            sys.exit(2);
+        }
+    };
     switch (cmd) {
     case 'list': case 'ls':
         out('NAME         TYPE      STATE     PID  DESCRIPTION');
@@ -18,19 +33,8 @@ try {
             out(`${d.name.padEnd(12)} ${(d.type || '-').padEnd(9)} ${(st.running ? 'running' : 'stopped').padEnd(9)} ${String(st.pid || '-').padStart(4)}  ${d.description || ''}`);
         }
         break;
-    case 'start': out(`${name}: started, pid ${drv.start(name)}`); break;
-    case 'stop': out(drv.stop(name) ? `${name}: stopped` : `${name}: was not running`); break;
-    case 'restart': drv.stop(name); out(`${name}: restarted, pid ${drv.start(name)}`); break;
-    case 'status': {
-        const st = drv.status(name);
-        out(`${st.name}: ${st.running ? `running (pid ${st.pid})` : 'stopped'}`);
-        out(`  ${st.description || ''}`);
-        out(`  exec ${st.exec}, type ${st.type || '-'}, autostart ${st.autostart ? 'yes' : 'no'}`);
-        break;
-    }
-    default:
-        out('usage: drv [list | start NAME | stop NAME | restart NAME | status NAME]');
-        sys.exit(2);
+    case 'control': runAction(arg2 || 'status', name); break;
+    default: runAction(cmd, name); break;
     }
 } catch (e) {
     sys.write(2, `drv: ${e.message}\n`);

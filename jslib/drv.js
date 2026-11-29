@@ -6,8 +6,14 @@
 // fallback path can be tested).
 import * as sys from 'sys';
 import * as fs from 'fs';
+import * as gfx from 'gfx';
+import * as kernel from 'kernel';
 
 const CONF_DIR = '/etc/drivers', RUN_DIR = '/run/drv';
+
+function isX64() {
+    try { return sys.uname().machine === 'x86_64'; } catch { return false; }
+}
 
 function parse(text) {
     const o = {};
@@ -20,12 +26,13 @@ function parse(text) {
 
 export function list() {
     if (!fs.exists(CONF_DIR)) return [];
+    const x64 = isX64();
     return fs.readdir(CONF_DIR).filter(e => e.name.endsWith('.conf')).map(e => {
         const c = parse(fs.readFile(`${CONF_DIR}/${e.name}`));
         c.name ??= e.name.slice(0, -5);
         c.autostart = c.autostart === 'yes';
         return c;
-    });
+    }).filter(c => x64 ? c.arch === 'x64' : c.arch !== 'x64');
 }
 
 export function find(name) {
@@ -44,6 +51,14 @@ function alive(pid) {
 
 export function status(name) {
     const d = find(name);
+    if (name === 'gpudx64' && isX64()) {
+        const up = gfx.gpuDriverActive();
+        return { ...d, running: up, pid: up ? 1 : 0, process: up ? { pid: 1, name: 'gpudx64', state: 'R' } : null };
+    }
+    if (name === 'sod64' && isX64()) {
+        const up = gfx.gpuControl(12) === 1;
+        return { ...d, running: up, pid: up ? 2 : 0, process: up ? { pid: 2, name: 'sod64', state: 'R' } : null };
+    }
     let pid = 0;
     try { pid = Number(fs.readFile(pidFile(name)).trim()); } catch {}
     const p = pid ? alive(pid) : null;
@@ -56,6 +71,14 @@ function log(msg) {
 
 export function start(name) {
     const st = status(name);
+    if (name === 'gpudx64' && isX64()) {
+        gfx.gpuControl(1);
+        return 1;
+    }
+    if (name === 'sod64' && isX64()) {
+        gfx.gpuControl(11);
+        return 2;
+    }
     if (st.running) return st.pid;
     if (!fs.exists(RUN_DIR)) fs.mkdir(RUN_DIR, { recursive: true });
     try { sys.unlink(ctlFile(name)); } catch {}
@@ -88,6 +111,16 @@ function request(name, what, timeoutMs) {
 
 export function stop(name) {
     const d = find(name);
+    if (name === 'gpudx64' && isX64()) {
+        if (!status(name).running) return false;
+        gfx.gpuControl(0);
+        return true;
+    }
+    if (name === 'sod64' && isX64()) {
+        if (!status(name).running) return false;
+        gfx.gpuControl(10);
+        return true;
+    }
     if (d.protected === 'yes' || d.stop === 'refuse') {
         throw new Error(name + ' is protected and cannot be stopped');
     }
@@ -106,6 +139,15 @@ export function stop(name) {
 export function crash(name) {
     const st = status(name);
     if (!st.running) throw new Error(`${name} is not running`);
+    if (name === 'gpudx64' && isX64()) {
+        gfx.gpuControl(2);
+        return;
+    }
+    if (name === 'sod64' && isX64()) {
+        if (typeof kernel.panic === 'function') kernel.panic(0xE2, 'SOD64 manual fault');
+        gfx.gpuControl(10);
+        return;
+    }
     log(`crash requested for ${name} (pid ${st.pid})`);
     if (!request(name, 'crash', 2000)) {
         try { sys.kill(st.pid, 11); } catch {}       // no handler: fault it from outside

@@ -84,8 +84,17 @@ int            gfx_text_width(const char *str);
 int            gfx_gpu_driver_pid(void);
 int            gfx_gpu_backdrop(gfx_surface *s, gfx_color top, gfx_color bottom);
 int            gfx_gpu_driver_active(void);       /* gpud running and /dev/gpu0 open */
+int            gfx_gpu_control(int cmd);          /* 0=stop, 1=start, 2=crash */
+int            gfx_gpu_gl_draw(gfx_surface *s, struct kiwi_gpu_gl_vert *verts,
+                               uint32_t nverts, uint32_t flags);
 int            gfx_gpu_info(struct kiwi_gpu_info *out);
 int            gfx_gpu_stats(struct kiwi_gpu_stats *out);
+void           gfx_gl_clear(gfx_surface *s, gfx_color col);
+void           gfx_gl_begin(int mode);
+void           gfx_gl_color(int r, int g, int b);
+void           gfx_gl_vertex(int x, int y, int z);
+void           gfx_gl_end(gfx_surface *s);
+const char    *gfx_gl_info(void);
 const uint8_t *gfx_font(void);
 
 /* ---- mouse cursor (drawn on the screen, never in the back buffer) ---- */
@@ -107,6 +116,8 @@ void gfx_mouse(int *x, int *y);                 /* pointer position in screen/su
 int  gfx_wallpaper(gfx_surface *s, const char *spec);
 const char *const *gfx_wallpaper_patterns(void);
 gfx_surface *gfx_load_bmp(const char *path);    /* 24/32-bit uncompressed BMP */
+gfx_surface *gfx_load_png(const char *path);    /* 8-bit PNG (Gray/RGB/RGBA/Indexed) */
+int          gfx_draw_png(gfx_surface *s, const char *path, int x, int y, int w, int h);
 
 /* ---- input ---- */
 int gfx_poll(gfx_event *ev, int timeout_ms);    /* 1 = event, 0 = timeout, -1 = error */

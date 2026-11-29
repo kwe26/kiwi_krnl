@@ -952,7 +952,10 @@ export class Desktop {
         this.blur = this.config.blur !== '0' && this.config.blur !== 'false';
         this.modern = gfx.gpuDriverActive();            // gpud down => classic Kiwi/Windows 95 UI
         this.user = loadUser();
-        this.setWallpaper(this.config.wallpaper || DEFAULT_WALLPAPER, false);
+        const on64 = sys.uname().machine === 'x86_64';
+        const cfgWall = (on64 && this.config.wallpaper === 'pattern:windows11') ? '' : this.config.wallpaper;
+        const defWall = on64 ? 'image:/usr/share/wallpapers/bloom-x64.png' : DEFAULT_WALLPAPER;
+        this.setWallpaper(cfgWall || defWall, false);
         gfx.wmServe();
         gfx.cursor(this.mx, this.my);
     }
@@ -1067,7 +1070,8 @@ export class Desktop {
         try {
             win = app.create(this, args);
         } catch (e) {
-            messageBox(this, app.title, `Could not start ${app.title}:\n${e.message}`);
+            const title = this.isProtectedMode() ? 'Unhandled Exception' : app.title;
+            messageBox(this, title, `${app.title}: ${e?.message || e}`);
             return null;
         }
         win.app = app;
@@ -1655,35 +1659,58 @@ export class Desktop {
         this.top?.key(ev);
     }
 
+    isProtectedMode() {
+        try { return sys.uname().machine === 'x86_64' && gfx.gpuControl(12) === 1; }
+        catch { return false; }
+    }
+    handleException(where, e) {
+        const msg = `${where}: ${e?.message || e}`;
+        sys.write(2, `Protected Mode: Unhandled Exception: ${msg}\n`);
+        if (this.lastErrMsg === msg && this.windows.some(w => w.title === 'Unhandled Exception')) return;
+        this.lastErrMsg = msg;
+        try { messageBox(this, 'Unhandled Exception', msg); } catch {}
+    }
+
     // ---- main loop
     run() {
         this.invalidate();
         let lastClock = '';
         while (!this.quit) {
+            const mod = gfx.gpuDriverActive();
+            if (mod !== this.modern) { this.modern = mod; this.invalidate(); }
             if (!this.rendererReady()) {
                 sys.sleep(50);
                 continue;
             }
+            const prot = this.isProtectedMode();
             const now = sys.uptime();
             let next = now + 1000 - (now % 1000);
             for (const w of this.windows) for (const t of w.timers) next = Math.min(next, t.next);
             next = Math.min(next, now + (this.animating ? 16 : this.programs.size ? 20 : 100));   // animations, program windows, new clients
             const ev = gfx.poll(Math.max(1, next - now));
-            if (ev) {
-                if (ev.type === 'mouse') this.mouse(ev);
-                else this.key(ev);
-                // drain queued events before repainting
-                for (let more; (more = gfx.poll(0));) {
-                    if (more.type === 'mouse') this.mouse(more);
-                    else this.key(more);
+            const dispatch = (e) => {
+                try {
+                    if (e.type === 'mouse') this.mouse(e);
+                    else this.key(e);
+                } catch (err) {
+                    if (!prot) throw err;
+                    this.handleException(e.type === 'mouse' ? 'Mouse event' : 'Key event', err);
                 }
+            };
+            if (ev) {
+                dispatch(ev);
+                // drain queued events before repainting
+                for (let more; (more = gfx.poll(0));) dispatch(more);
             }
             const t = sys.uptime();
             for (const w of [...this.windows]) {
                 for (const tm of w.timers) {
                     if (t >= tm.next) {
                         tm.next = t + tm.ms;
-                        try { tm.fn(); } catch (e) { sys.write(2, `gui: timer: ${e.message}\n`); }
+                        try { tm.fn(); } catch (e) {
+                            if (prot) this.handleException(w.title || 'Timer', e);
+                            else sys.write(2, `gui: timer: ${e.message}\n`);
+                        }
                     }
                 }
             }
@@ -1702,7 +1729,12 @@ export class Desktop {
                 }
                 this.invalidateTaskbar();
             }
-            this.paint();
+            try {
+                this.paint();
+            } catch (e) {
+                if (!prot) throw e;
+                this.handleException('Desktop paint', e);
+            }
             if (this.animating) this.invalidate();
         }
         for (const win of this.programs.values()) { try { sys.kill(win.pid, sys.SIGTERM); } catch {} }
