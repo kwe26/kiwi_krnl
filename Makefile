@@ -86,7 +86,7 @@ ALL_BINS := $(addprefix $(BIN)/,$(C_PROGS) $(sort $(DIR_PROGS)) $(JS_PROGS) $(CX
             $(patsubst rootfs/%,$(B)/root/%,$(ROOT_FILES)) \
             $(BIN)/tcc $(BIN)/gcc $(BIN)/c99 $(BIN)/ar $(SYSROOT)
 
-.PHONY: all kernel kernel64 run run-nox run64 check clean iso
+.PHONY: all kernel kernel64 run run-nox run64 run64-nox check clean iso
 all: $(B)/kiwi.elf $(B)/initrd.img
 
 kernel: $(B)/kiwi.elf
@@ -117,6 +117,9 @@ $(B)/kiwi64.boot: $(B)/kiwi64.elf
 	objcopy -O elf32-i386 $< $@
 
 run64: $(B)/kiwi64.boot
+	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -serial stdio -no-reboot
+
+run64-nox: $(B)/kiwi64.boot
 	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -display none -serial stdio -no-reboot
 
 # ---- kernel ----

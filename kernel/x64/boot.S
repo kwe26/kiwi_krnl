@@ -20,6 +20,8 @@ pdpt:
     .skip 4096
 pd:
     .skip 4096
+pd_high:
+    .skip 4096
 .align 16
 boot_stack:
     .skip 32768
@@ -52,6 +54,9 @@ _start:
     mov $pd, %eax
     or $0x003, %eax
     mov %eax, pdpt
+    mov $pd_high, %eax
+    or $0x003, %eax
+    mov %eax, pdpt+24              /* PDPT[3]: 3 GiB..4 GiB MMIO/LFB */
     mov $pd, %edi
     xor %ecx, %ecx
 1:
@@ -63,6 +68,18 @@ _start:
     inc %ecx
     cmp $512, %ecx
     jne 1b
+    mov $pd_high, %edi
+    xor %ecx, %ecx
+3:
+    mov %ecx, %eax
+    shl $21, %eax
+    add $0xc0000000, %eax
+    or $0x083, %eax
+    mov %eax, (%edi,%ecx,8)
+    movl $0, 4(%edi,%ecx,8)
+    inc %ecx
+    cmp $512, %ecx
+    jne 3b
 
     lgdt gdt64_ptr
     mov %cr4, %eax
