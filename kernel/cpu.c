@@ -165,6 +165,7 @@ void rtc_init(void)
 
 void poweroff(void)
 {
+    fb_shutdown_screen();
     kprintf("Kiwi: power off.\n");
     outw(0x604, 0x2000);        /* QEMU PIIX4/ICH9 ACPI */
     outw(0xB004, 0x2000);       /* older QEMU / Bochs */

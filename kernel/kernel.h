@@ -213,7 +213,7 @@ struct proc {
     int      iopl;
     int      compat_linux;               /* limited i386 Linux syscall ABI */
     int      compat_trace;
-    int      compat_win32;               /* emit /dev/compat trace records */
+    int      compat_win32;               /* native ABI, permit PE32 low mappings */
     uint32_t tls_base;                   /* user %fs base (TEB) */
     int      is_thread;
     struct proc *next_dead;              /* deferred kstack reclaim */
@@ -304,6 +304,8 @@ void fb_init(void);
 int  fb_set_mode(uint32_t w, uint32_t h, uint32_t bpp);
 void fb_text_mode(void);
 void fb_get_info(struct kiwi_fb_info *out);
+void fb_boot_screen(const char *status);
+void fb_shutdown_screen(void);
 extern int input_grabbed;
 void input_init(void);
 void input_grab(int on);

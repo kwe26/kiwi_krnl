@@ -74,6 +74,7 @@ void kmain(uint32_t magic, struct multiboot_info *mbi)
     pit_init(HZ);
     pci_init();
     fb_init();
+    fb_boot_screen("Starting kernel services...");
     gpu_init();
     net_init();
     input_init();
@@ -89,6 +90,7 @@ void kmain(uint32_t magic, struct multiboot_info *mbi)
         pmm_release(rd_start & PAGE_MASK, ALIGN_UP(rd_end, PAGE_SIZE));
 
     zram_init();
+    fb_boot_screen("Loading Kiwi user session...");
     char val[64];
     if (cmdline_get("zbudget", val, sizeof val))
         zram_set_budget(cmdline_atou(val) * 256);          /* in MB */

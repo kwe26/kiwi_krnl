@@ -23,6 +23,68 @@ struct vga_state {
 };
 static struct vga_state text_state;
 
+/* The Bochs LFB is XRGB8888 in little-endian memory: a uint32_t pixel is
+ * 0x00RRGGBB.  Keeping this at the framebuffer boundary avoids colour-order
+ * conversions in the GUI and preserves all 16.7 million RGB colours. */
+static inline uint32_t rgb(uint8_t r, uint8_t g, uint8_t b)
+{
+    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+}
+
+static void splash_fill(uint32_t *fb, uint32_t w, uint32_t h, uint32_t top, uint32_t bottom)
+{
+    uint32_t tr = (top >> 16) & 255, tg = (top >> 8) & 255, tb = top & 255;
+    uint32_t br = (bottom >> 16) & 255, bg = (bottom >> 8) & 255, bb = bottom & 255;
+    for (uint32_t y = 0; y < h; y++) {
+        uint32_t r = tr + (br - tr) * y / (h ? h : 1);
+        uint32_t g = tg + (bg - tg) * y / (h ? h : 1);
+        uint32_t b = tb + (bb - tb) * y / (h ? h : 1);
+        uint32_t c = rgb((uint8_t)r, (uint8_t)g, (uint8_t)b);
+        for (uint32_t x = 0; x < w; x++) fb[y * w + x] = c;
+    }
+}
+
+static void splash_box(uint32_t *fb, uint32_t w, uint32_t h, int x, int y, int bw, int bh, uint32_t c)
+{
+    if (x < 0 || y < 0 || bw <= 0 || bh <= 0) return;
+    for (int j = 0; j < bh && y + j < (int)h; j++)
+        for (int i = 0; i < bw && x + i < (int)w; i++)
+            if (x + i < (int)w) fb[(y + j) * w + x + i] = c;
+}
+
+static void splash_text(uint32_t *fb, uint32_t w, uint32_t h, int x, int y, const char *s, uint32_t c)
+{
+    for (; s && *s; s++, x += 8) {
+        uint8_t ch = (uint8_t)*s;
+        for (int row = 0; row < 16; row++) {
+            uint8_t bits = vga_font[ch * 16 + row];
+            for (int col = 0; col < 8; col++)
+                if ((bits & (0x80u >> col)) && x + col >= 0 && y + row >= 0 &&
+                    x + col < (int)w && y + row < (int)h)
+                    fb[(y + row) * w + x + col] = c;
+        }
+    }
+}
+
+static void splash(const char *title, const char *status, uint32_t top, uint32_t bottom)
+{
+    if (!fbi.bga_version || !fbi.phys) return;
+    if (fb_set_mode(800, 600, 32) < 0) return;
+    uint32_t *fb = (uint32_t *)(uintptr_t)fbi.phys;
+    splash_fill(fb, fbi.width, fbi.height, top, bottom);
+    int cx = (int)fbi.width / 2, cy = (int)fbi.height / 2;
+    splash_box(fb, fbi.width, fbi.height, cx - 154, cy - 88, 308, 176, rgb(20, 28, 48));
+    splash_box(fb, fbi.width, fbi.height, cx - 150, cy - 84, 300, 168, rgb(26, 39, 67));
+    splash_box(fb, fbi.width, fbi.height, cx - 108, cy - 45, 28, 28, rgb(91, 198, 255));
+    splash_box(fb, fbi.width, fbi.height, cx - 72, cy - 45, 28, 28, rgb(127, 222, 255));
+    splash_box(fb, fbi.width, fbi.height, cx - 108, cy - 9, 28, 28, rgb(127, 222, 255));
+    splash_box(fb, fbi.width, fbi.height, cx - 72, cy - 9, 28, 28, rgb(91, 198, 255));
+    splash_text(fb, fbi.width, fbi.height, cx - 28, cy - 39, title, rgb(245, 249, 255));
+    splash_text(fb, fbi.width, fbi.height, cx - 108, cy + 45, status, rgb(190, 211, 242));
+    splash_box(fb, fbi.width, fbi.height, cx - 108, cy + 70, 216, 4, rgb(48, 84, 132));
+    splash_box(fb, fbi.width, fbi.height, cx - 108, cy + 70, 92, 4, rgb(91, 198, 255));
+}
+
 static uint16_t vbe_read(int idx)
 {
     outw(VBE_INDEX, (uint16_t)idx);
@@ -105,6 +167,7 @@ void fb_init(void)
     fbi.vram = id >= 0xB0C2 ? (uint32_t)vbe_read(VBE_VRAM64K) * 65536u : 0;
     if (!fbi.vram)
         fbi.vram = 16u << 20;
+    vmm_map_mmio(fbi.phys, fbi.vram);
     kprintf("fb: Bochs VBE %x, LFB at %x, %d KB video memory\n", id, fbi.phys, fbi.vram / 1024);
 }
 
@@ -150,4 +213,14 @@ void fb_text_mode(void)
 void fb_get_info(struct kiwi_fb_info *out)
 {
     *out = fbi;
+}
+
+void fb_boot_screen(const char *status)
+{
+    splash("Kiwi", status ? status : "Starting Kiwi...", rgb(8, 18, 45), rgb(27, 75, 128));
+}
+
+void fb_shutdown_screen(void)
+{
+    splash("Kiwi", "Shutting down safely...", rgb(16, 10, 37), rgb(66, 27, 90));
 }

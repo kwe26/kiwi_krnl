@@ -459,6 +459,15 @@ struct linux_stat {
 };
 struct iovec { uint32_t base, len; };
 struct linux_timeval { int32_t sec, usec; };
+enum {
+    LINUX_F_DUPFD = 0, LINUX_F_GETFD = 1, LINUX_F_SETFD = 2,
+    LINUX_F_GETFL = 3, LINUX_F_SETFL = 4, LINUX_F_DUPFD_CLOEXEC = 1030
+};
+struct linux_dirent {
+    uint32_t ino, off;
+    uint16_t reclen;
+    char name[1];
+} __attribute__((packed));
 
 static int linux_stat_to_user(struct kiwi_stat *k, struct linux_stat *u)
 {
@@ -466,6 +475,58 @@ static int linux_stat_to_user(struct kiwi_stat *k, struct linux_stat *u)
     struct linux_stat s; memset(&s, 0, sizeof s); s.st_dev=1; s.st_ino=k->ino; s.st_mode=(uint16_t)k->mode; s.st_nlink=(uint16_t)k->nlink;
     s.st_size=k->size; s.st_blksize=4096; s.st_blocks=(k->csize+511)/512; s.st_atime=s.st_mtime=s.st_ctime=k->mtime;
     memcpy(u, &s, sizeof s); return 0;
+}
+
+/* Enough of the traditional descriptor interface for static BusyBox-style
+ * command-line tools: duplicated descriptors, non-blocking flag queries and
+ * directory enumeration.  Kiwi does not have descriptor-local CLOEXEC state,
+ * so that flag is accepted as a no-op. */
+static int linux_fcntl(int fd, int cmd, uint32_t arg)
+{
+    struct file *f = getf(fd);
+    if (!f) return -EBADF;
+    switch (cmd) {
+    case LINUX_F_DUPFD:
+    case LINUX_F_DUPFD_CLOEXEC:
+        if (arg >= NFD) return -EINVAL;
+        for (uint32_t n = arg; n < NFD; n++)
+            if (!current->vm->fds[n]) {
+                current->vm->fds[n] = file_dup(f);
+                return (int)n;
+            }
+        return -EMFILE;
+    case LINUX_F_GETFD: return 0;
+    case LINUX_F_SETFD: return 0;
+    case LINUX_F_GETFL: return f->flags;
+    case LINUX_F_SETFL:
+        f->flags = (f->flags & ~(O_NONBLOCK | O_APPEND)) | (arg & (O_NONBLOCK | O_APPEND));
+        return 0;
+    default: return -EINVAL;
+    }
+}
+
+static int linux_getdents(int fd, uint32_t ubuf, uint32_t count)
+{
+    struct file *f = getf(fd);
+    if (!f) return -EBADF;
+    if (f->type != F_DIR) return -ENOTDIR;
+    struct kiwi_dirent kd;
+    memset(&kd, 0, sizeof kd);
+    int r = ramfs_readdir(f->ino, f->off, &kd);
+    if (r <= 0) return r;
+    uint32_t name_len = (uint32_t)strlen(kd.d_name) + 1;
+    uint32_t rec = (10 + name_len + 3) & ~3u;
+    if (count < rec || !user_ok((void *)ubuf, rec)) return -EINVAL;
+    struct linux_dirent *ld = (struct linux_dirent *)kmalloc(rec);
+    if (!ld) return -ENOMEM;
+    memset(ld, 0, rec);
+    ld->ino = kd.d_ino;
+    ld->off = ++f->off;
+    ld->reclen = (uint16_t)rec;
+    memcpy(ld->name, kd.d_name, name_len);
+    int er = copy_to_user((void *)ubuf, ld, rec);
+    kfree(ld);
+    return er < 0 ? er : (int)rec;
 }
 
 /* Linux i386 ABI translation; active only while compatd is running. */
@@ -558,9 +619,12 @@ static void linux_dispatch(struct regs *r)
     case 42: { int fds[2]; int er=sys_pipe(fds); if(er==0)er=copy_to_user((void*)a,fds,8); ret=er; break; }
     case 45: ret=linux_brk(a); break;
     case 54: ret=sys_ioctl((int)a,(int)b,c); break;
-    case 55: ret=-ENOSYS; break;                                             /* fcntl handled below */
+    case 55: ret=linux_fcntl((int)a,(int)b,c); break;
+    case 66: current->pgid=current->pid; ret=current->pgid; break;           /* setsid */
     case 85: case 305: ret=-ENOSYS; break;                                   /* no symlinks */
     case 93: case 194: ret=sys_ftruncate((int)a,b); break;
+    case 141: ret=linux_getdents((int)a,b,c); break;
+    case 145: ret=linux_getdents((int)a,b,c); break;                          /* getdents64 */
     case 106: case 107: { struct kiwi_stat ks; struct linux_stat ls; int er=sys_stat(a,&ks); ret=er==0?linux_stat_to_user(&ks,&ls):er; break; }
     case 108: { struct kiwi_stat ks; struct linux_stat ls; int er=sys_fstat((int)a,&ks); ret=er==0?linux_stat_to_user(&ks,&ls):er; break; }
     case 118: case 148: ret=0; break;                                         /* fsync/fdatasync */
@@ -571,7 +635,13 @@ static void linux_dispatch(struct regs *r)
     case 91: ret=sys_munmap(a,b); break;
     case 162: { struct linux_timespec ts; if(copy_from_user(&ts,(const void*)a,sizeof ts)<0){ret=-EFAULT;break;} uint32_t ms=(uint32_t)ts.sec*1000u+(uint32_t)ts.nsec/1000000u; ret=sys_sleep(ms); break; }
     case 183: ret=sys_getcwd((char*)a,b); break;
+    case 195: case 197: { struct kiwi_stat ks; struct linux_stat ls; int er;
+        er = linux_nr == 195 ? sys_stat(a,&ks) : sys_fstat((int)a,&ks);
+        ret = er == 0 ? linux_stat_to_user(&ks,&ls) : er; break; }
     case 224: ret=current->pid; break;
+    case 295: /* openat: ramfs has one process cwd, so AT_FDCWD is supported. */
+        ret = ((int)a == -100) ? sys_open(b,(int)c) : -ENOSYS; break;
+    case 132: ret=current->pgid; break;
     case 240: ret=0; break;
     case 252: linux_trace(linux_nr,a,b,c,0); do_exit((int)(a&0xff)<<8);
     case 258: ret=0; break; case 243: ret=0; break;
