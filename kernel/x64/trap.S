@@ -28,6 +28,7 @@ x64_enter_compat:
     iretq
 
 .global x64_compat_int80
+.extern x64_console_byte
 .extern x64_compat_brk
 .extern x64_compat_brk_floor
 .extern x64_compat_brk_limit
@@ -56,6 +57,20 @@ x64_compat_int80:
     movb (%rsi), %al
     mov $0x3f8, %dx
     out %al, (%dx)
+    /* The C framebuffer helper may clobber all SysV volatile registers;
+     * preserve the i386 syscall register state across this mirror call. */
+    push %rsi
+    push %rdx
+    push %rcx
+    push %r8
+    push %rdi
+    movzbl %al, %edi
+    call x64_console_byte
+    pop %rdi
+    pop %r8
+    pop %rcx
+    pop %rdx
+    pop %rsi
     inc %rsi
     dec %ecx
     jmp 2b
@@ -84,6 +99,10 @@ x64_compat_int80:
 3:  movb $69, %al
     mov $0x3f8, %dx
     out %al, (%dx)
+    push %rdi
+    movzbl %al, %edi
+    call x64_console_byte
+    pop %rdi
     cli
 7:  hlt
     jmp 7b
