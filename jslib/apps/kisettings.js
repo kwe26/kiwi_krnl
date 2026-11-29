@@ -329,7 +329,10 @@ export default {
                     ['Memory', `${fmt.bytes(z.ram)} total, ${fmt.bytes(z.free)} free`],
                     ['zram', `${fmt.bytes(z.zOrig)} -> ${fmt.bytes(z.z_bytes)} (${fmt.ratio(z.zOrig, z.z_bytes)})`],
                     ['ramfs', `${z.fs_files} files (${fmt.bytes(z.fs_bytes)} in ${fmt.bytes(z.fs_zbytes)})`],
-                    ['Watchdog (SOD)', drv.status('sod').running ? 'Active (background)' : 'Stopped'],
+                    ['Watchdog (SOD)', (() => {
+                        const sodName = u.machine.startsWith('x86_64') ? 'sod64' : 'sod';
+                        return drv.status(sodName).running ? 'Active (background)' : 'Stopped';
+                    })()],
                     ['Compat & ext4', compatActive() ? `Active (${listDrives().length} drive(s))` : 'Stopped'],
                 ], false);
             } else if (cur === 'drivers') {

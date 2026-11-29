@@ -12,7 +12,7 @@ import * as kernel from 'kernel';
 const CONF_DIR = '/etc/drivers', RUN_DIR = '/run/drv';
 
 function isX64() {
-    try { return sys.uname().machine === 'x86_64'; } catch { return false; }
+    try { return sys.uname().machine.startsWith('x86_64'); } catch { return false; }
 }
 
 function parse(text) {
