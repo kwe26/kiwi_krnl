@@ -23,7 +23,7 @@ struct x64_gate {
 
 extern void x64_interrupt_return(void);
 extern void x64_compat_int80(void);
-extern void x64_enter_compat(void);
+extern void x64_enter_compat(uint32_t eip, uint32_t esp);
 extern uint64_t x64_pml4[], x64_pdpt[], x64_pd[], x64_pt_compat[];
 static uint64_t gdt[8];
 static struct x64_tss tss;
@@ -87,26 +87,85 @@ void x64_cpu_init(uint64_t kernel_rsp0)
     load_idt(&idtr);
 }
 
-/* A page-aligned i386 task: int $0x80 is the unmodified Kiwi user ABI. */
-static uint8_t compat_code[4096] __attribute__((aligned(4096))) =
-    { 0xb8, 0x09, 0x00, 0x00, 0x00, 0xcd, 0x80, 0xeb, 0xfe };
-static uint8_t compat_stack[4096] __attribute__((aligned(4096)));
+/*
+ * Minimal ELF32 loader for the compatibility transition. The boot module is
+ * treated as an immutable image, PT_LOAD pages are copied into private low
+ * physical pages, then mapped user-accessible below 4 GiB.
+ */
+struct mb_module { uint32_t start, end, string, reserved; };
+struct mb_info {
+    uint32_t flags, mem_lower, mem_upper, boot_device, cmdline;
+    uint32_t mods_count, mods_addr;
+} __attribute__((packed));
+struct elf32_hdr {
+    uint8_t ident[16]; uint16_t type, machine; uint32_t version, entry, phoff, shoff, flags;
+    uint16_t ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
+} __attribute__((packed));
+struct elf32_phdr {
+    uint32_t type, offset, vaddr, paddr, filesz, memsz, flags, align;
+} __attribute__((packed));
+
+static uint64_t loader_pt[512] __attribute__((aligned(4096)));
+static uint8_t loader_pages[32][4096] __attribute__((aligned(4096)));
+static uint32_t loader_va[32];
+static uint32_t loader_npages;
 
 static inline void invlpg64(uint64_t address)
 {
     __asm__ volatile ("invlpg (%0)" :: "r"(address) : "memory");
 }
-
-/* Map only two U/S pages below 4 GiB. The existing low identity map remains
- * supervisor-only; this is the first per-process-compatible user mapping. */
-void x64_compat_smoke_start(void)
+static uint8_t *map_user_page(uint32_t va)
 {
+    va &= ~0xfffu;
+    for (uint32_t i = 0; i < loader_npages; i++)
+        if (loader_va[i] == va) return loader_pages[i];
+    if (loader_npages == 32 || (va >> 21) != 64) return 0;
+    uint32_t i = loader_npages++;
+    loader_va[i] = va;
+    for (uint32_t j = 0; j < 4096; j++) loader_pages[i][j] = 0;
     x64_pml4[0] |= 0x004;
     x64_pdpt[0] |= 0x004;
-    x64_pd[2] = ((uint64_t)(uintptr_t)x64_pt_compat & ~0xfffull) | 0x007;
-    x64_pt_compat[0] = ((uint64_t)(uintptr_t)compat_code & ~0xfffull) | 0x007;
-    x64_pt_compat[1] = ((uint64_t)(uintptr_t)compat_stack & ~0xfffull) | 0x007;
-    invlpg64(0x00400000);
-    invlpg64(0x00401000);
-    x64_enter_compat();
+    x64_pd[64] = ((uint64_t)(uintptr_t)loader_pt & ~0xfffull) | 0x007;
+    loader_pt[(va >> 12) & 511] = ((uint64_t)(uintptr_t)loader_pages[i] & ~0xfffull) | 0x007;
+    invlpg64(va);
+    return loader_pages[i];
+}
+static int elf32_load(const uint8_t *file, uint32_t len, uint32_t *entry, uint32_t *stack)
+{
+    if (len < sizeof(struct elf32_hdr)) return -1;
+    const struct elf32_hdr *h = (const struct elf32_hdr *)file;
+    if (h->ident[0] != 0x7f || h->ident[1] != 'E' || h->ident[2] != 'L' ||
+        h->ident[3] != 'F' || h->ident[4] != 1 || h->machine != 3 ||
+        h->phentsize != sizeof(struct elf32_phdr) || h->phoff > len ||
+        h->phnum > (len - h->phoff) / sizeof(struct elf32_phdr))
+        return -1;
+    loader_npages = 0;
+    for (uint16_t n = 0; n < h->phnum; n++) {
+        const struct elf32_phdr *p = (const struct elf32_phdr *)(file + h->phoff) + n;
+        if (p->type != 1) continue;
+        if (p->filesz > p->memsz || p->offset > len || p->filesz > len - p->offset) return -1;
+        if (p->vaddr < 0x08000000u || p->vaddr + p->memsz < p->vaddr) return -1;
+        for (uint32_t i = 0; i < p->memsz; i++) {
+            uint8_t *page = map_user_page(p->vaddr + i);
+            if (!page) return -1;
+            if (i < p->filesz) page[(p->vaddr + i) & 4095] = file[p->offset + i];
+        }
+    }
+    if (!map_user_page(0x0804c000)) return -1;
+    *entry = h->entry;
+    *stack = 0x0804d000;
+    return 0;
+}
+/* Return 1 only when a Multiboot module was accepted and entered. */
+int x64_compat_elf_start(uint32_t mbi_addr)
+{
+    const struct mb_info *mb = (const struct mb_info *)(uintptr_t)mbi_addr;
+    if (!(mb->flags & 0x08) || !mb->mods_count) return 0;
+    const struct mb_module *mod = (const struct mb_module *)(uintptr_t)mb->mods_addr;
+    uint32_t entry, stack;
+    if (mod->end <= mod->start || elf32_load((const uint8_t *)(uintptr_t)mod->start,
+                                             mod->end - mod->start, &entry, &stack) < 0)
+        return 0;
+    x64_enter_compat(entry, stack);
+    return 1;
 }

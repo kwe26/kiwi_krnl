@@ -79,7 +79,7 @@ static void bga_screen(void)
     fill(fb, 272, 424, 108, 4, 0xb6edff);
 }
 extern void x64_cpu_init(uint64_t kernel_rsp0);
-extern void x64_compat_smoke_start(void);
+extern int x64_compat_elf_start(uint32_t mbi_addr);
 static uint8_t x64_kernel_stack[16384] __attribute__((aligned(16)));
 
 void kmain64(uint32_t multiboot_info)
@@ -88,7 +88,8 @@ void kmain64(uint32_t multiboot_info)
     x64_cpu_init((uint64_t)(uintptr_t)x64_kernel_stack + sizeof x64_kernel_stack);
     bga_screen();
     serial_write("\nKiwi x86_64 kernel: long mode and XRGB8888 display active\n");
-    serial_write("Entering i386 compatibility-mode int 0x80 smoke task: ");
-    x64_compat_smoke_start();
+    serial_write("Loading i386 ELF compatibility module: ");
+    if (!x64_compat_elf_start(multiboot_info))
+        serial_write("no valid module\n");
     for (;;) __asm__ volatile ("hlt");
 }

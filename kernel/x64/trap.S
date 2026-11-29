@@ -10,23 +10,43 @@ x64_interrupt_return:
 
 .global x64_enter_compat
 .type x64_enter_compat,@function
-/* void x64_enter_compat(void): enter the fixed low 32-bit smoke task. */
+/* void x64_enter_compat(uint32_t eip, uint32_t esp). */
 x64_enter_compat:
     pushq $0x33
-    pushq $0x00402000
+    pushq %rsi
     pushq $0x202
     pushq $0x2b
-    pushq $0x00400000
+    pushq %rdi
     iretq
 
 .global x64_compat_int80
 .type x64_compat_int80,@function
-/* Reaching this gate proves a ring-3 compat task used int $0x80 and switched
- * to the 64-bit TSS rsp0 stack. Halt so the serial marker is emitted once. */
+/* The first compat syscall service: write(1, buffer, count) and exit().
+ * It is enough to prove that a real loaded ELF can execute and that the
+ * existing i386 ABI reaches the x64 kernel. */
 x64_compat_int80:
+    cmp $4, %eax
+    je 1f
+    cmp $1, %eax
+    je 3f
+    mov $-38, %eax
+    iretq
+1:  mov %edx, %r8d
+    mov %ecx, %esi
+    mov %edx, %ecx
+2:  test %ecx, %ecx
+    jz 4f
+    movb (%rsi), %al
     mov $0x3f8, %dx
-    mov $'C', %al
+    out %al, (%dx)
+    inc %rsi
+    dec %ecx
+    jmp 2b
+4:  mov %r8d, %eax
+    iretq
+3:  movb $69, %al
+    mov $0x3f8, %dx
     out %al, (%dx)
     cli
-1:  hlt
-    jmp 1b
+5:  hlt
+    jmp 5b
