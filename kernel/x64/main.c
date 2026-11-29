@@ -3,6 +3,7 @@
  * user-mode compatibility layer needed by KJS is being migrated.
  */
 #include <stdint.h>
+#include <kiwi/abi64.h>
 
 #define VBE_INDEX  0x1ce
 #define VBE_DATA   0x1cf

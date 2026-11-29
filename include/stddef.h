@@ -2,9 +2,15 @@
 #define _STDDEF_H
 #include <sys/cdefs.h>
 
-typedef unsigned int size_t;
-typedef int          ssize_t;      /* POSIX; here so every header sees it */
-typedef int          ptrdiff_t;
+#if defined(__x86_64__) || defined(_M_X64)
+typedef unsigned long size_t;
+typedef long          ssize_t;     /* POSIX; here so every header sees it */
+typedef long          ptrdiff_t;
+#else
+typedef unsigned int  size_t;
+typedef int           ssize_t;     /* POSIX; here so every header sees it */
+typedef int           ptrdiff_t;
+#endif
 #ifndef __cplusplus
 # ifdef __WCHAR_TYPE__
 typedef __WCHAR_TYPE__ wchar_t;

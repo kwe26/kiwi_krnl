@@ -8,8 +8,13 @@ typedef int                int32_t;
 typedef unsigned int       uint32_t;
 typedef long long          int64_t;
 typedef unsigned long long uint64_t;
+#if defined(__x86_64__) || defined(_M_X64)
+typedef long               intptr_t;
+typedef unsigned long      uintptr_t;
+#else
 typedef int                intptr_t;
 typedef unsigned int       uintptr_t;
+#endif
 typedef long long          intmax_t;
 typedef unsigned long long uintmax_t;
 typedef int8_t   int_least8_t;   typedef uint8_t  uint_least8_t;
@@ -56,9 +61,15 @@ typedef int64_t  int_fast64_t;   typedef uint64_t uint_fast64_t;
 #define INT_FAST64_MIN  INT64_MIN
 #define INT_FAST64_MAX  INT64_MAX
 #define UINT_FAST64_MAX UINT64_MAX
-#define INTPTR_MIN  INT32_MIN
-#define INTPTR_MAX  INT32_MAX
-#define UINTPTR_MAX UINT32_MAX
+#if defined(__x86_64__) || defined(_M_X64)
+# define INTPTR_MIN  INT64_MIN
+# define INTPTR_MAX  INT64_MAX
+# define UINTPTR_MAX UINT64_MAX
+#else
+# define INTPTR_MIN  INT32_MIN
+# define INTPTR_MAX  INT32_MAX
+# define UINTPTR_MAX UINT32_MAX
+#endif
 #define INTMAX_MIN  INT64_MIN
 #define INTMAX_MAX  INT64_MAX
 #define UINTMAX_MAX UINT64_MAX
