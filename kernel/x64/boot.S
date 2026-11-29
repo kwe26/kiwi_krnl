@@ -14,13 +14,20 @@
 
 .section .bss
 .align 4096
-pml4:
+    .global x64_pml4
+x64_pml4:
     .skip 4096
-pdpt:
+    .global x64_pdpt
+x64_pdpt:
     .skip 4096
-pd:
+    .global x64_pd
+x64_pd:
     .skip 4096
-pd_high:
+    .global x64_pt_compat
+x64_pt_compat:
+    .skip 4096
+    .global x64_pd_high
+x64_pd_high:
     .skip 4096
 .align 16
 boot_stack:
@@ -48,16 +55,16 @@ _start:
     mov $boot_stack_top, %esp
 
     /* PML4[0] -> PDPT[0] -> PD: 512 x 2 MiB identity mappings. */
-    mov $pdpt, %eax
+    mov $x64_pdpt, %eax
     or $0x003, %eax
-    mov %eax, pml4
-    mov $pd, %eax
+    mov %eax, x64_pml4
+    mov $x64_pd, %eax
     or $0x003, %eax
-    mov %eax, pdpt
-    mov $pd_high, %eax
+    mov %eax, x64_pdpt
+    mov $x64_pd_high, %eax
     or $0x003, %eax
-    mov %eax, pdpt+24              /* PDPT[3]: 3 GiB..4 GiB MMIO/LFB */
-    mov $pd, %edi
+    mov %eax, x64_pdpt+24              /* PDPT[3]: 3 GiB..4 GiB MMIO/LFB */
+    mov $x64_pd, %edi
     xor %ecx, %ecx
 1:
     mov %ecx, %eax
@@ -68,7 +75,7 @@ _start:
     inc %ecx
     cmp $512, %ecx
     jne 1b
-    mov $pd_high, %edi
+    mov $x64_pd_high, %edi
     xor %ecx, %ecx
 3:
     mov %ecx, %eax
@@ -85,7 +92,7 @@ _start:
     mov %cr4, %eax
     or $0x20, %eax                /* CR4.PAE */
     mov %eax, %cr4
-    mov $pml4, %eax
+    mov $x64_pml4, %eax
     mov %eax, %cr3
     mov $0xC0000080, %ecx         /* EFER */
     rdmsr
