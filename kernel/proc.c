@@ -556,6 +556,7 @@ int proc_fork(struct regs *r)
     p->iopl = current->iopl;
     p->compat_linux = current->compat_linux;
     p->compat_trace = current->compat_trace;
+    p->compat_win32 = current->compat_win32;
     p->tls_base = current->tls_base;
     vm->nvma = current->vm->nvma;
     vm->mmap_next = current->vm->mmap_next;
@@ -741,6 +742,7 @@ int proc_thread_create(uint32_t entry, uint32_t stack_top, uint32_t arg, uint32_
     p->iopl = current->iopl;
     p->compat_linux = current->compat_linux;
     p->compat_trace = current->compat_trace;
+    p->compat_win32 = current->compat_win32;
     p->tls_base = tls_base;
     p->is_thread = 1;
     strlcpy(p->cwd, current->cwd, sizeof p->cwd);

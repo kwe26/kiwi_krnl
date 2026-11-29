@@ -29,9 +29,21 @@ int sys_mmap(const struct kiwi_mmap *u)
     if (copy_from_user(&m, u, sizeof m) < 0)
         return -EFAULT;
     uint32_t len = ALIGN_UP(m.len, PAGE_SIZE);
-    if (!len || vm->nvma >= sizeof vm->vma / sizeof vm->vma[0] || len > MMAP_END - vm->mmap_next)
+    if (!len || vm->nvma >= sizeof vm->vma / sizeof vm->vma[0])
         return -ENOMEM;
     uint32_t addr = vm->mmap_next;
+    if (m.flags & MAP_FIXED) {
+        if (!current->compat_win32 || !m.addr || (m.addr & (PAGE_SIZE - 1)) ||
+            m.addr < PAGE_SIZE || m.addr > USER_STACK_TOP - USER_STACK_MAX ||
+            len > USER_STACK_TOP - USER_STACK_MAX - m.addr)
+            return -EINVAL;
+        addr = m.addr;
+        for (uint32_t i = 0; i < vm->nvma; i++)
+            if (addr < vm->vma[i].end && addr + len > vm->vma[i].start)
+                return -ENOMEM;
+    } else if (len > MMAP_END - vm->mmap_next) {
+        return -ENOMEM;
+    }
 
     if (m.flags & MAP_ANON) {
         vm->vma[vm->nvma++] = (struct kiwi_vma){ addr, addr + len, VMA_ANON };
@@ -54,7 +66,8 @@ int sys_mmap(const struct kiwi_mmap *u)
         }
         vm->vma[vm->nvma++] = (struct kiwi_vma){ addr, addr + len, VMA_PHYS };
     }
-    vm->mmap_next = addr + len + PAGE_SIZE;      /* guard page */
+    if (!(m.flags & MAP_FIXED))
+        vm->mmap_next = addr + len + PAGE_SIZE;  /* guard page */
     return (int)addr;
 }
 

@@ -11,7 +11,8 @@ int pipe_write(struct file *f, const uint8_t *buf, uint32_t n);
 int user_ok(const void *p, size_t n)
 {
     uint32_t a = (uint32_t)p;
-    uint32_t min = current && current->compat_linux ? PAGE_SIZE : USER_BASE;
+    uint32_t min = current && (current->compat_linux || current->compat_win32)
+                 ? PAGE_SIZE : USER_BASE;
     return a >= min && a < USER_END && n <= USER_END - a;
 }
 
@@ -443,11 +444,12 @@ int compatd_running(void)
 
 static int sys_set_compat(int mode)
 {
-    if (mode & ~(KIWI_COMPAT_LINUX | KIWI_COMPAT_TRACE)) return -EINVAL;
+    if (mode & ~(KIWI_COMPAT_LINUX | KIWI_COMPAT_TRACE | KIWI_COMPAT_WIN32)) return -EINVAL;
     /* Driver removal immediately disables Linux translation. */
     if ((mode & KIWI_COMPAT_LINUX) && !compatd_running()) return -ENODEV;
     current->compat_linux = !!(mode & KIWI_COMPAT_LINUX);
     current->compat_trace = current->compat_linux && !!(mode & KIWI_COMPAT_TRACE);
+    current->compat_win32 = !!(mode & KIWI_COMPAT_WIN32);
     return 0;
 }
 

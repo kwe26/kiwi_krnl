@@ -212,7 +212,8 @@ struct proc {
     struct regs *tf;
     int      iopl;
     int      compat_linux;               /* limited i386 Linux syscall ABI */
-    int      compat_trace;               /* emit /dev/compat trace records */
+    int      compat_trace;
+    int      compat_win32;               /* emit /dev/compat trace records */
     uint32_t tls_base;                   /* user %fs base (TEB) */
     int      is_thread;
     struct proc *next_dead;              /* deferred kstack reclaim */

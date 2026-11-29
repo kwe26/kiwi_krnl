@@ -219,7 +219,9 @@ void page_fault(struct regs *r)
     struct proc *p = current;
 
     struct vmspace *vm = p ? p->vm : 0;
-    if (vm && vm->pd && addr >= USER_BASE && addr < USER_END) {
+    if (vm && vm->pd &&
+        addr >= (p && (p->compat_linux || p->compat_win32) ? PAGE_SIZE : USER_BASE) &&
+        addr < USER_END) {
         uint32_t *pte = vmm_pte(vm->pd, addr, 0);
         if (pte && (*pte & PTE_Z)) {
             if (zram_page_in(vm, vm->pd, addr & PAGE_MASK, pte) == 0)

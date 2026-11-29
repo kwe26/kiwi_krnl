@@ -81,6 +81,7 @@ struct kiwi_account {
 #define KIWI_COMPAT_NONE  0
 #define KIWI_COMPAT_LINUX 1   /* Linux syscall translation, requires compatd */
 #define KIWI_COMPAT_TRACE 2   /* emit live trace records on /dev/compat */
+#define KIWI_COMPAT_WIN32 4   /* native syscall ABI with PE32 low mappings */
 
 /* ---- errno ---- */
 #define EPERM        1
@@ -252,6 +253,7 @@ struct kiwi_spawn {
 #define PROT_EXEC   4
 #define MAP_SHARED  0x01
 #define MAP_PRIVATE 0x02
+#define MAP_FIXED   0x10
 #define MAP_ANON    0x20
 #define MAP_ANONYMOUS MAP_ANON
 
