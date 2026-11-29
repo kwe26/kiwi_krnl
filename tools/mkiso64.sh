@@ -20,11 +20,16 @@ cp "$ROOT/build/compat-kjs.bundle" "$STAGE/COMPAT.K64B"
 cat > "$STAGE/boot/grub/grub.cfg" <<'EOF'
 set timeout=2
 set default=0
+serial --unit=0 --speed=115200
+terminal_output --append serial
 set gfxmode=auto
 set gfxpayload=keep
-echo "Loading KIWI64 kernel and compatibility bundle..."\nmenuentry "KIWI64" {
-    echo "Loading kernel......."\n    multiboot /KIWI64.BOOT
-    echo "Loading compatibility bundle......."\n    module /COMPAT.K64B
+echo "Loading KIWI64 kernel and compatibility bundle..."
+menuentry "KIWI64" {
+    echo "Loading kernel......."
+    multiboot /KIWI64.BOOT
+    echo "Loading compatibility bundle......."
+    module /COMPAT.K64B
     boot
 }
 EOF

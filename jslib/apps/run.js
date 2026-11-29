@@ -10,6 +10,8 @@ export default {
     create(desktop, args = {}) {
         const win = new Window({ title: this.title, x: 100, y: 90, w: 640, h: 400, icon: 'run' });
         const out = win.add(new TextArea(4, 4, 300, 200, { readonly: true, color: C.silver, bg: C.black }));
+        // Keep keyboard ownership on the window: the transcript is display-only.
+        out.focusable = false;
         let line = args.command || '';
         let inW = -1, outR = -1, pid = 0;
 

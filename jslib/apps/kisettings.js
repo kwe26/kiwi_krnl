@@ -338,7 +338,7 @@ export default {
             } else if (cur === 'drivers') {
                 drvList.setRows(drv.list().map(d => {
                     const st = drv.status(d.name);
-                    const name = d.name === 'zramd' && u.machine.startsWith('x86_64') ? 'zramd (i686)' : d.name;
+                    const name = d.name === 'zramd' && sys.uname().machine.startsWith('x86_64') ? 'zramd (i686)' : d.name;
                     return { name: d.name, icon: 'chip', cells: [name, d.type || '-', st.running ? 'running' : 'stopped', st.pid || '-', d.description || ''] };
                 }));
                 const r = drvList.selectedRow;
