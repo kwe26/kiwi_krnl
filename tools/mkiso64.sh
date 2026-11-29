@@ -8,6 +8,7 @@ die() { printf "%s\\n" "mkiso64: error: $*" >&2; exit 1; }
 
 command -v xorriso >/dev/null 2>&1 || die "xorriso is required"
 command -v grub-mkrescue >/dev/null 2>&1 || die "grub-mkrescue is required"
+command -v mformat >/dev/null 2>&1 || die "mformat is required for the EFI FAT image (install mtools)"
 [ -d /usr/lib/grub/i386-pc ] || die "GRUB BIOS modules are missing"
 [ -d /usr/lib/grub/x86_64-efi ] || die "GRUB x86_64-EFI modules are missing (install grub-efi-amd64-bin)"
 grub-file --is-x86-multiboot "$ROOT/build/kiwi64.boot" || die "build/kiwi64.boot is not Multiboot compatible"
