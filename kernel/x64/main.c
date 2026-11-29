@@ -301,6 +301,48 @@ static void kbd_push(uint8_t b)
 }
 static void kbd_push_str(const char *s) { while (*s) kbd_push((uint8_t)*s++); }
 
+/* Firmware does not consistently leave the virtual PS/2 keyboard scanning
+ * after an EFI handoff.  VMware in particular may expose set 2 at this
+ * point; select set 1 because the compatibility console decodes set 1. */
+static int kbd_wait_input_empty(void)
+{
+    for (uint32_t n = 0; n < 100000u; n++)
+        if (!(inb(0x64) & 2u)) return 1;
+    return 0;
+}
+static void kbd_drain_output(void)
+{
+    for (uint32_t n = 0; n < 64 && (inb(0x64) & 1u); n++)
+        (void)inb(0x60);
+}
+static int kbd_send(uint8_t value)
+{
+    if (!kbd_wait_input_empty()) return 0;
+    outb(0x60, value);
+    for (uint32_t n = 0; n < 100000u; n++) {
+        if (!(inb(0x64) & 1u)) continue;
+        uint8_t reply = inb(0x60);
+        if (reply == 0xfau) return 1;   /* ACK */
+        if (reply == 0xfeu) {           /* RESEND once */
+            if (!kbd_wait_input_empty()) return 0;
+            outb(0x60, value);
+        } else if (reply == 0xfcu || reply == 0xfdu) {
+            return 0;
+        }
+    }
+    return 0;
+}
+static void kbd_init(void)
+{
+    kbd_drain_output();
+    if (kbd_wait_input_empty()) outb(0x64, 0xae); /* enable first PS/2 port */
+    kbd_drain_output();
+    (void)kbd_send(0xf5); /* disable scanning while selecting the scan set */
+    if (kbd_send(0xf0)) (void)kbd_send(0x01); /* set-1 scan codes */
+    (void)kbd_send(0xf4); /* enable scanning */
+    kbd_drain_output();
+}
+
 static void kbd_poll_hw(void)
 {
     static const char norm[128] = {
@@ -738,6 +780,7 @@ void kmain64(uint32_t multiboot_info)
     serial_write("KIWI64: entered x86_64 kernel\n");
     x64_boot_framebuffer(multiboot_info);
     x64_cpu_init((uint64_t)(uintptr_t)x64_kernel_stack + sizeof x64_kernel_stack);
+    kbd_init();
     detect_ram(multiboot_info);
     capture_vga_font();
     bga_console();
