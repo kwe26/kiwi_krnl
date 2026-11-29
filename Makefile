@@ -86,7 +86,7 @@ ALL_BINS := $(addprefix $(BIN)/,$(C_PROGS) $(sort $(DIR_PROGS)) $(JS_PROGS) $(CX
             $(patsubst rootfs/%,$(B)/root/%,$(ROOT_FILES)) \
             $(BIN)/tcc $(BIN)/gcc $(BIN)/c99 $(BIN)/ar $(SYSROOT)
 
-.PHONY: all kernel kernel64 run run-nox run64 run64-nox run64-compat check clean iso
+.PHONY: all kernel kernel64 run run-nox run64 run64-nox run64-compat run64-kjs check clean iso
 all: $(B)/kiwi.elf $(B)/initrd.img
 
 kernel: $(B)/kiwi.elf
@@ -133,6 +133,10 @@ run64-nox: $(B)/kiwi64.boot
 # Loads a real static ELF32 test through the x64 compatibility loader.
 run64-compat: $(B)/kiwi64.boot $(B)/root/home/linux-hello
 	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -initrd $(B)/root/home/linux-hello -serial stdio -no-reboot
+
+# Boots the existing static i386 KJS ELF as the x64 compat module.
+run64-kjs: $(B)/kiwi64.boot $(B)/root/bin/kjs
+	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -initrd $(B)/root/bin/kjs -serial stdio -no-reboot
 
 # ---- kernel ----
 $(B)/k/%.o: %.c

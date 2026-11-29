@@ -105,30 +105,50 @@ struct elf32_phdr {
     uint32_t type, offset, vaddr, paddr, filesz, memsz, flags, align;
 } __attribute__((packed));
 
+/* One complete 2 MiB compatibility user window.  It accommodates the
+ * current static KJS ELF (linked at 0x40000000) and leaves a guarded top
+ * page for the initial stack. */
+static uint64_t loader_pd[512] __attribute__((aligned(4096)));
 static uint64_t loader_pt[512] __attribute__((aligned(4096)));
-static uint8_t loader_pages[32][4096] __attribute__((aligned(4096)));
-static uint32_t loader_va[32];
-static uint32_t loader_npages;
+static uint8_t loader_pages[512][4096] __attribute__((aligned(4096)));
+static uint32_t loader_window;
+uint32_t x64_compat_brk;
+uint32_t x64_compat_brk_floor;
+uint32_t x64_compat_brk_limit;
 
 static inline void invlpg64(uint64_t address)
 {
     __asm__ volatile ("invlpg (%0)" :: "r"(address) : "memory");
 }
+static int map_user_window(uint32_t va)
+{
+    uint32_t window = va & ~0x1fffffu;
+    uint32_t pdpt_index = va >> 30;
+    uint32_t pd_index = (va >> 21) & 511;
+    if (loader_window && loader_window != window)
+        return -1;
+    loader_window = window;
+    x64_pml4[0] |= 0x004;
+    /* The low 1 GiB uses the bootstrap PD. Preserve its kernel identity
+     * mappings and replace only the selected 2 MiB user slot. */
+    if (pdpt_index == 0) {
+        x64_pdpt[0] |= 0x004;
+        x64_pd[pd_index] = ((uint64_t)(uintptr_t)loader_pt & ~0xfffull) | 0x007;
+    } else {
+        x64_pdpt[pdpt_index] = ((uint64_t)(uintptr_t)loader_pd & ~0xfffull) | 0x007;
+        loader_pd[pd_index] = ((uint64_t)(uintptr_t)loader_pt & ~0xfffull) | 0x007;
+    }
+    for (uint32_t i = 0; i < 512; i++) {
+        loader_pt[i] = ((uint64_t)(uintptr_t)loader_pages[i] & ~0xfffull) | 0x007;
+        invlpg64(window + i * 4096u);
+    }
+    return 0;
+}
 static uint8_t *map_user_page(uint32_t va)
 {
-    va &= ~0xfffu;
-    for (uint32_t i = 0; i < loader_npages; i++)
-        if (loader_va[i] == va) return loader_pages[i];
-    if (loader_npages == 32 || (va >> 21) != 64) return 0;
-    uint32_t i = loader_npages++;
-    loader_va[i] = va;
-    for (uint32_t j = 0; j < 4096; j++) loader_pages[i][j] = 0;
-    x64_pml4[0] |= 0x004;
-    x64_pdpt[0] |= 0x004;
-    x64_pd[64] = ((uint64_t)(uintptr_t)loader_pt & ~0xfffull) | 0x007;
-    loader_pt[(va >> 12) & 511] = ((uint64_t)(uintptr_t)loader_pages[i] & ~0xfffull) | 0x007;
-    invlpg64(va);
-    return loader_pages[i];
+    if (map_user_window(va) < 0)
+        return 0;
+    return loader_pages[(va >> 12) & 511];
 }
 static int elf32_load(const uint8_t *file, uint32_t len, uint32_t *entry, uint32_t *stack)
 {
@@ -139,21 +159,52 @@ static int elf32_load(const uint8_t *file, uint32_t len, uint32_t *entry, uint32
         h->phentsize != sizeof(struct elf32_phdr) || h->phoff > len ||
         h->phnum > (len - h->phoff) / sizeof(struct elf32_phdr))
         return -1;
-    loader_npages = 0;
+    loader_window = 0;
+    uint32_t image_end = 0;
     for (uint16_t n = 0; n < h->phnum; n++) {
         const struct elf32_phdr *p = (const struct elf32_phdr *)(file + h->phoff) + n;
         if (p->type != 1) continue;
         if (p->filesz > p->memsz || p->offset > len || p->filesz > len - p->offset) return -1;
         if (p->vaddr < 0x08000000u || p->vaddr + p->memsz < p->vaddr) return -1;
+        if (!map_user_page(p->vaddr) || !map_user_page(p->vaddr + p->memsz - 1))
+            return -1;
         for (uint32_t i = 0; i < p->memsz; i++) {
             uint8_t *page = map_user_page(p->vaddr + i);
             if (!page) return -1;
             if (i < p->filesz) page[(p->vaddr + i) & 4095] = file[p->offset + i];
         }
+        if (p->vaddr + p->memsz > image_end)
+            image_end = p->vaddr + p->memsz;
     }
-    if (!map_user_page(0x0804c000)) return -1;
+    if (!loader_window || h->entry < loader_window || h->entry >= loader_window + 0x200000u)
+        return -1;
+    x64_compat_brk_floor = (image_end + 4095u) & ~4095u;
+    x64_compat_brk = x64_compat_brk_floor;
+    x64_compat_brk_limit = loader_window + 0x1ff000u;
+    /* Bootstrap KJS with an expression, rather than its filesystem-backed
+     * REPL, until the ramfs syscall path is available. Other ELF programs
+     * simply ignore these conventional argv values. */
+    {
+        const char *a0 = "kjs";
+        const char *a1 = "-e";
+        const char *a2 = "console.log('KJS compat user mode')";
+        uint32_t ap[3] = { loader_window + 0x1fe000u, loader_window + 0x1fe010u,
+                           loader_window + 0x1fe020u };
+        const char *src[3] = { a0, a1, a2 };
+        for (uint32_t a = 0; a < 3; a++)
+            for (uint32_t j = 0; ; j++) {
+                *(uint8_t *)(uintptr_t)(ap[a] + j) = src[a][j];
+                if (!src[a][j]) break;
+            }
+        uint32_t *initial = (uint32_t *)(uintptr_t)(loader_window + 0x1fefe0u);
+        initial[0] = 3;
+        initial[1] = ap[0];
+        initial[2] = ap[1];
+        initial[3] = ap[2];
+        initial[4] = 0;
+        *stack = (uint32_t)(uintptr_t)initial;
+    }
     *entry = h->entry;
-    *stack = 0x0804d000;
     return 0;
 }
 /* Return 1 only when a Multiboot module was accepted and entered. */

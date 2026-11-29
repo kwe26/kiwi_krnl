@@ -20,6 +20,9 @@ x64_enter_compat:
     iretq
 
 .global x64_compat_int80
+.extern x64_compat_brk
+.extern x64_compat_brk_floor
+.extern x64_compat_brk_limit
 .type x64_compat_int80,@function
 /* The first compat syscall service: write(1, buffer, count) and exit().
  * It is enough to prove that a real loaded ELF can execute and that the
@@ -29,9 +32,15 @@ x64_compat_int80:
     je 1f
     cmp $1, %eax
     je 3f
+    cmp $10, %eax
+    je 5f
     mov $-38, %eax
     iretq
-1:  mov %edx, %r8d
+1:  push %rsi
+    push %rdx
+    push %rcx
+    push %r8
+    mov %edx, %r8d
     mov %ecx, %esi
     mov %edx, %ecx
 2:  test %ecx, %ecx
@@ -43,10 +52,30 @@ x64_compat_int80:
     dec %ecx
     jmp 2b
 4:  mov %r8d, %eax
+    pop %r8
+    pop %rcx
+    pop %rdx
+    pop %rsi
+    iretq
+/* i386 sbrk(increment): the loader already maps its 2 MiB user window. */
+5:  push %rcx
+    mov x64_compat_brk(%rip), %eax
+    mov %eax, %ecx
+    add %ebx, %ecx
+    jc 6f
+    cmp x64_compat_brk_floor(%rip), %ecx
+    jb 6f
+    cmp x64_compat_brk_limit(%rip), %ecx
+    ja 6f
+    mov %ecx, x64_compat_brk(%rip)
+    pop %rcx
+    iretq
+6:  mov $-12, %eax
+    pop %rcx
     iretq
 3:  movb $69, %al
     mov $0x3f8, %dx
     out %al, (%dx)
     cli
-5:  hlt
-    jmp 5b
+7:  hlt
+    jmp 7b
