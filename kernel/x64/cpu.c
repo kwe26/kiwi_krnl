@@ -79,6 +79,7 @@ void x64_cpu_init(uint64_t kernel_rsp0)
 
     for (int i = 0; i < 256; i++)
         gate_set(&idt[i], (uint64_t)(uintptr_t)x64_interrupt_return, 0x8e);
+    gate_set(&idt[13], (uint64_t)(uintptr_t)x64_compat_fault, 0x8e);
     gate_set(&idt[14], (uint64_t)(uintptr_t)x64_compat_fault, 0x8e);
     gate_set(&idt[0x80], (uint64_t)(uintptr_t)x64_compat_int80, 0xee); /* DPL 3 */
 
@@ -131,6 +132,8 @@ static int map_user_window(uint32_t va)
     uint32_t pd_index = (va >> 21) & 511;
     if ((loader_window && loader_window != window) || pd_index + COMPAT_WINDOW_PTS > 512)
         return -1;
+    if (loader_window == window)
+        return 0;               /* PT_LOAD copy calls this once per byte. */
     loader_window = window;
     x64_pml4[0] |= 0x004;
     /* The low 1 GiB uses the bootstrap PD. Preserve its kernel identity
@@ -202,15 +205,41 @@ static int elf32_load(const uint8_t *file, uint32_t len, uint32_t *entry, uint32
                 *(uint8_t *)(uintptr_t)(ap[a] + j) = src[a][j];
                 if (!src[a][j]) break;
             }
-        uint32_t *initial = (uint32_t *)(uintptr_t)(loader_window + COMPAT_WINDOW_SIZE - 0x2020u);
+        /* crt0 expects [esp]=argc, [esp+4]=argv, [esp+8]=envp. */
+        uint32_t *initial = (uint32_t *)(uintptr_t)(loader_window + COMPAT_WINDOW_SIZE - 0x2040u);
         initial[0] = 3;
-        initial[1] = ap[0];
-        initial[2] = ap[1];
-        initial[3] = ap[2];
-        initial[4] = 0;
+        initial[1] = (uint32_t)(uintptr_t)&initial[4];
+        initial[2] = (uint32_t)(uintptr_t)&initial[8];
+        initial[3] = 0;
+        initial[4] = ap[0];
+        initial[5] = ap[1];
+        initial[6] = ap[2];
+        initial[7] = 0;
+        initial[8] = 0;
         *stack = (uint32_t)(uintptr_t)initial;
     }
-    *entry = h->entry;
+    /* Enter through a tiny i386 trampoline so a KJS hand-off is observable
+     * on serial before the existing ELF entry point takes over. */
+    {
+        uint32_t original_entry = h->entry;
+        uint32_t trampoline = loader_window + COMPAT_WINDOW_SIZE - 0x3000u;
+        uint32_t message = loader_window + COMPAT_WINDOW_SIZE - 0x1e00u;
+        static const char text[] = "KJS: compat process entered\n";
+        uint8_t *p = (uint8_t *)(uintptr_t)trampoline;
+        for (uint32_t i = 0; i < sizeof text; i++)
+            *(uint8_t *)(uintptr_t)(message + i) = (uint8_t)text[i];
+        /* mov eax,4; mov ebx,1; mov ecx,message; mov edx,len; int 80;
+         * mov eax,entry; jmp eax */
+        uint8_t code[] = { 0xb8,4,0,0,0, 0xbb,1,0,0,0, 0xb9,0,0,0,0,
+                           0xba,(uint8_t)(sizeof text - 1),0,0,0, 0xcd,0x80,
+                           0xb8,0,0,0,0, 0xff,0xe0 };
+        code[11] = (uint8_t)message; code[12] = (uint8_t)(message >> 8);
+        code[13] = (uint8_t)(message >> 16); code[14] = (uint8_t)(message >> 24);
+        code[23] = (uint8_t)original_entry; code[24] = (uint8_t)(original_entry >> 8);
+        code[25] = (uint8_t)(original_entry >> 16); code[26] = (uint8_t)(original_entry >> 24);
+        for (uint32_t i = 0; i < sizeof code; i++) p[i] = code[i];
+        *entry = trampoline;
+    }
     return 0;
 }
 /* Return 1 only when a Multiboot module was accepted and entered. */

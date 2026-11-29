@@ -12,6 +12,14 @@ x64_interrupt_return:
 .type x64_enter_compat,@function
 /* void x64_enter_compat(uint32_t eip, uint32_t esp). */
 x64_enter_compat:
+    /* Compatibility mode retains DS/ES/FS/GS segmentation.  A simple
+     * syscall-only test never touched them, but normal i386 C (including
+     * KJS) needs the ring-3 data selector before its first memory access. */
+    mov $0x33, %ax
+    mov %ax, %ds
+    mov %ax, %es
+    mov %ax, %fs
+    mov %ax, %gs
     pushq $0x33
     pushq %rsi
     pushq $0x202
@@ -83,7 +91,7 @@ x64_compat_int80:
 .global x64_compat_fault
 .type x64_compat_fault,@function
 x64_compat_fault:
-    movb $80, %al
+    movb $70, %al
     mov $0x3f8, %dx
     out %al, (%dx)
     cli
