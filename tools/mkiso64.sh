@@ -22,7 +22,7 @@ set timeout=2
 set default=0
 serial --unit=0 --speed=115200
 terminal_output --append serial
-set gfxmode=auto
+set gfxmode=1024x768x32,auto
 set gfxpayload=keep
 echo "Loading KIWI64 kernel and compatibility bundle..."
 menuentry "KIWI64" {

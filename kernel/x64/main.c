@@ -45,6 +45,74 @@ static void vbe_write(uint16_t index, uint16_t value)
     outw(VBE_INDEX, index);
     outw(VBE_DATA, value);
 }
+static uint32_t inl(uint16_t p)
+{
+    uint32_t v;
+    __asm__ volatile ("inl %1,%0" : "=a"(v) : "Nd"(p));
+    return v;
+}
+static void outl(uint16_t p, uint32_t v)
+{
+    __asm__ volatile ("outl %0,%1" :: "a"(v), "Nd"(p));
+}
+static uint32_t pci_read32(uint8_t dev, uint8_t off)
+{
+    outl(0xcf8, 0x80000000u | ((uint32_t)dev << 11) | (off & 0xfcu));
+    return inl(0xcfc);
+}
+static void svga_write(uint16_t base, uint32_t reg, uint32_t value)
+{
+    outl(base, reg);
+    outl((uint16_t)(base + 1), value);
+}
+static uint32_t svga_read(uint16_t base, uint32_t reg)
+{
+    outl(base, reg);
+    return inl((uint16_t)(base + 1));
+}
+/* VMware SVGA II's linear framebuffer is sufficient for the kernel console.
+ * This is intentionally not a 3D command-stream driver. */
+static int vmware_svga_console(void)
+{
+    for (uint8_t dev = 0; dev < 32; dev++) {
+        uint32_t id = pci_read32(dev, 0);
+        if ((uint16_t)id != 0x15adu || (uint16_t)(id >> 16) != 0x0405u)
+            continue;
+        uint32_t io_bar = pci_read32(dev, 0x10);
+        if (!(io_bar & 1u)) return 0;
+        uint16_t io = (uint16_t)(io_bar & ~3u);
+        svga_write(io, 0, 0x90000002u); /* SVGA_ID_2 */
+        if (svga_read(io, 0) != 0x90000002u) return 0;
+        svga_write(io, 1, 0);            /* disable while programming */
+        svga_write(io, 2, 1024);
+        svga_write(io, 3, 768);
+        svga_write(io, 7, 32);
+        svga_write(io, 1, 1);
+        uint64_t addr = svga_read(io, 13); /* SVGA_REG_FB_START */
+        uint32_t pitch = svga_read(io, 12); /* SVGA_REG_BYTES_PER_LINE */
+        if (!addr || !pitch || addr >= (16ull << 30)) return 0;
+        fb = (uint32_t *)(uintptr_t)addr;
+        fb_stride = pitch / 4;
+        fb_w = 1024; fb_h = 768;
+        return 1;
+    }
+    return 0;
+}
+static void vga_text_clear(void)
+{
+    volatile uint16_t *vga = (volatile uint16_t *)(uintptr_t)0xb8000;
+    for (int i = 0; i < 80 * 25; i++) vga[i] = 0x0720;
+}
+static void serial_init(void)
+{
+    outb(0x3f9, 0x00);
+    outb(0x3fb, 0x80);
+    outb(0x3f8, 0x01);
+    outb(0x3f9, 0x00);
+    outb(0x3fb, 0x03);
+    outb(0x3fc, 0x03);
+    outb(0x3f9, 0x01);
+}
 
 /* 5x7 console glyphs, expanded to 2x2 framebuffer pixels. */
 #define GLYPH(a,b,c,d,e,f,g) \
@@ -139,7 +207,17 @@ static void console_clear_eol(void)
 }
 void x64_console_byte(uint8_t c)
 {
-    if (!fb) return;
+    static int vga_x, vga_y;
+    if (!fb) {
+        volatile uint16_t *vga = (volatile uint16_t *)(uintptr_t)0xb8000;
+        if (c == '\n') { vga_x = 0; if (++vga_y == 25) vga_y = 0; return; }
+        if (c == '\r') return;
+        if (c >= 32 && c < 127) {
+            vga[vga_y * 80 + vga_x] = (uint16_t)(0x0fu << 8) | c;
+            if (++vga_x == 80) { vga_x = 0; if (++vga_y == 25) vga_y = 0; }
+        }
+        return;
+    }
     draw_cursor(0);
     if (ansi_state == 1) {
         if (c == '[') { ansi_state = 2; ansi_p1 = 0; ansi_p2 = 0; ansi_has_p2 = 0; }
@@ -296,18 +374,11 @@ static void serial_write(const char *s)
 }
 static void bga_console(void)
 {
-    if (!boot_gop) {
-        vbe_write(VBE_ENABLE, 0);
-        vbe_write(VBE_XRES, 800);
-        vbe_write(VBE_YRES, 600);
-        vbe_write(VBE_BPP, 32);
-        vbe_write(VBE_VIRT_W, 800);
-        vbe_write(VBE_XOFF, 0);
-        vbe_write(VBE_YOFF, 0);
-        vbe_write(VBE_ENABLE, VBE_ENABLED | VBE_LFB);
-        fb = (uint32_t *)(uintptr_t)FB_PHYS;
-        fb_w = fb_stride = 800;
-        fb_h = 600;
+    if (!boot_gop && !vmware_svga_console()) {
+        /* BGA is QEMU-specific. Never write its assumed aperture on VMware
+         * or unknown hardware: retain a visible VGA diagnostic instead. */
+        vga_text_clear();
+        return;
     }
     for (uint32_t y = 0; y < fb_h; y++)
         for (uint32_t x = 0; x < fb_w; x++)
@@ -663,6 +734,8 @@ static void x64_boot_framebuffer(uint32_t mbi_addr)
 
 void kmain64(uint32_t multiboot_info)
 {
+    serial_init();
+    serial_write("KIWI64: entered x86_64 kernel\n");
     x64_boot_framebuffer(multiboot_info);
     x64_cpu_init((uint64_t)(uintptr_t)x64_kernel_stack + sizeof x64_kernel_stack);
     detect_ram(multiboot_info);

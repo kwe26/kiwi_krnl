@@ -4,13 +4,22 @@
  * the x86_64 kernel.  The first 1 GiB is mapped with 2 MiB pages.
  */
 #define MB_MAGIC 0x1BADB002
-#define MB_FLAGS 0x00000003
+#define MB_FLAGS 0x00000007  /* memory info + requested framebuffer */
 
 .section .multiboot, "a"
 .align 4
 .long MB_MAGIC
 .long MB_FLAGS
 .long -(MB_MAGIC + MB_FLAGS)
+/* The five address fields occupy their fixed header slots even though the
+ * a.out-kludge flag is clear.  GRUB reads video fields after these slots. */
+.long 0, 0, 0, 0, 0
+/* Multiboot v1 video-mode request. GRUB EFI supplies its GOP framebuffer
+ * through the Multiboot info structure; BGA remains the legacy fallback. */
+.long 1                         /* linear graphics mode */
+.long 1024
+.long 768
+.long 32
 
 .section .bss
 .align 4096
