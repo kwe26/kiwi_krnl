@@ -567,6 +567,11 @@ if (fs.exists('/etc/kbashrc')) runScript('/etc/kbashrc');
 if (fs.exists(vars.HOME + '/.kbashrc')) runScript(vars.HOME + '/.kbashrc');
 loadHistory();
 try { sys.chdir(vars.HOME); } catch {}
+try {
+    const u = sys.uname();
+    if (u.machine === 'x86_64-compat')
+        sys.write(1, 'Kiwi x86_64 compatibility shell\nTip: /bin/deskie runs the Desktop Environment.\n\n');
+} catch {}
 
 for (;;) {
     reapJobs();

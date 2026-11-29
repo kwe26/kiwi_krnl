@@ -133,6 +133,7 @@ struct compat_file {
 #define FD_FB     7
 #define FD_INPUT  8
 #define FD_GPU    9
+#define FD_OVERLAY 10
 struct compat_fd_ent {
     int type;
     int idx;
@@ -148,6 +149,13 @@ static struct compat_file compat_files[320];
 static uint32_t compat_nfiles;
 static struct compat_fd_ent fds[16];
 static struct compat_pipe pipes[4];
+struct compat_overlay {
+    int used;
+    char path[256];
+    uint32_t len;
+    uint8_t data[65536];
+};
+static struct compat_overlay overlay[12];
 static char compat_cwd[256] = "/";
 static int compat_tty_raw;
 static int compat_bundle;
@@ -288,6 +296,40 @@ static void compat_norm_path(const char *in, char *out, uint32_t max)
         if (!tmp[i]) break;
     }
     if (max) out[max - 1] = 0;
+}
+static int compat_find_file(const char *norm);
+static int overlay_find(const char *path)
+{
+    for (int i = 0; i < 12; i++) {
+        if (!overlay[i].used) continue;
+        uint32_t j = 0;
+        while (path[j] == overlay[i].path[j] && path[j]) j++;
+        if (!path[j] && !overlay[i].path[j]) return i;
+    }
+    return -1;
+}
+static int overlay_create(const char *path, int copy_bundle)
+{
+    int oi = overlay_find(path);
+    if (oi >= 0) return oi;
+    for (oi = 0; oi < 12 && overlay[oi].used; oi++);
+    if (oi == 12) return -1;
+    overlay[oi].used = 1; overlay[oi].len = 0;
+    uint32_t j = 0;
+    while (path[j] && j < sizeof(overlay[oi].path) - 1) {
+        overlay[oi].path[j] = path[j]; j++;
+    }
+    overlay[oi].path[j] = 0;
+    if (copy_bundle) {
+        int fi = compat_find_file(path);
+        if (fi >= 0) {
+            uint32_t n = compat_files[fi].len;
+            if (n > sizeof(overlay[oi].data)) n = sizeof(overlay[oi].data);
+            for (uint32_t k = 0; k < n; k++) overlay[oi].data[k] = compat_files[fi].data[k];
+            overlay[oi].len = n;
+        }
+    }
+    return oi;
 }
 static int compat_find_file(const char *norm)
 {
@@ -612,6 +654,17 @@ int32_t x64_compat_syscall(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint3
             while (w < c && pp->wpos < sizeof(pp->buf)) pp->buf[pp->wpos++] = src[w++];
             return (int32_t)w;
         }
+        if (fds[a].type == FD_OVERLAY) {
+            struct compat_overlay *o = &overlay[fds[a].idx];
+            if (fds[a].off >= sizeof(o->data)) return -27;
+            uint32_t nwrite = c;
+            if (nwrite > sizeof(o->data) - fds[a].off)
+                nwrite = sizeof(o->data) - fds[a].off;
+            for (uint32_t i = 0; i < nwrite; i++) o->data[fds[a].off + i] = src[i];
+            fds[a].off += nwrite;
+            if (fds[a].off > o->len) o->len = fds[a].off;
+            return (int32_t)nwrite;
+        }
         if (fds[a].type == FD_NULL) return (int32_t)c;
         return -9;
     }
@@ -820,9 +873,15 @@ int32_t x64_compat_syscall(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint3
             }
             return -24;
         }
+        int writable = (b & 3u) != 0 || (b & (0x40u | 0x200u | 0x400u));
+        int oidx = overlay_find(norm);
         int is_dir = compat_is_dir(norm);
         int fidx = is_dir ? -1 : compat_find_file(norm);
-        if (!is_dir && fidx < 0) return -2;
+        if (writable && !is_dir) {
+            if (oidx < 0) oidx = overlay_create(norm, fidx >= 0);
+            if (oidx < 0) return -28;
+            if (b & 0x200u) overlay[oidx].len = 0;
+        } else if (!is_dir && fidx < 0 && oidx < 0) return -2;
         if ((b & 0x10000u) && !is_dir) return -20;
         for (int fd = 3; fd < 16; fd++) {
             if (fds[fd].type == FD_NONE) {
@@ -833,6 +892,10 @@ int32_t x64_compat_syscall(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint3
                         fds[fd].dir[i] = norm[i];
                         if (!norm[i]) break;
                     }
+                } else if (oidx >= 0) {
+                    fds[fd].type = FD_OVERLAY;
+                    fds[fd].idx = oidx;
+                    fds[fd].off = (b & 0x400u) ? overlay[oidx].len : 0;
                 } else {
                     fds[fd].type = FD_FILE;
                     fds[fd].idx = fidx;
@@ -858,7 +921,17 @@ int32_t x64_compat_syscall(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint3
         fds[a].type = FD_NONE; return 0;
     }
     if (n == 3) {
-        if (a >= 16 || fds[a].type != FD_FILE) return -9;
+        if (a >= 16) return -9;
+        if (fds[a].type == FD_OVERLAY) {
+            struct compat_overlay *o = &overlay[fds[a].idx];
+            uint32_t count = c, left = o->len - fds[a].off;
+            if (count > left) count = left;
+            uint8_t *dst = (uint8_t *)(uintptr_t)b;
+            for (uint32_t i = 0; i < count; i++) dst[i] = o->data[fds[a].off + i];
+            fds[a].off += count;
+            return (int32_t)count;
+        }
+        if (fds[a].type != FD_FILE) return -9;
         struct compat_file *f = &compat_files[fds[a].idx];
         uint32_t count = c, left = f->len - fds[a].off;
         if (count > left) count = left;
@@ -868,10 +941,10 @@ int32_t x64_compat_syscall(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint3
         return (int32_t)count;
     }
     if (n == 11) {
-        if (a >= 16 || fds[a].type != FD_FILE) return -9;
-        struct compat_file *f = &compat_files[fds[a].idx];
-        uint32_t pos = c == 0 ? b : c == 1 ? fds[a].off + b : f->len + b;
-        if (pos > f->len) return -22;
+        if (a >= 16 || (fds[a].type != FD_FILE && fds[a].type != FD_OVERLAY)) return -9;
+        uint32_t end = fds[a].type == FD_OVERLAY ? overlay[fds[a].idx].len : compat_files[fds[a].idx].len;
+        uint32_t pos = c == 0 ? b : c == 1 ? fds[a].off + b : end + b;
+        if (pos > end) return -22;
         fds[a].off = pos; return (int32_t)pos;
     }
     if (n == 12) {

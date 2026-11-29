@@ -109,6 +109,13 @@ static void gpu64_probe(void)
         if (vid == 0x1234u && did == 0x1111u) {
             bga_v = vid; bga_d = did;
         }
+        /* Intel and AMD display controllers use the generic Multiboot/GOP
+         * framebuffer path until a vendor command-stream driver is added. */
+        uint32_t classcode = pci_read32(0, dev, 0, 8) >> 16;
+        if ((vid == 0x8086u || vid == 0x1002u) && (classcode >> 8) == 0x03u &&
+            !g_vendor) {
+            g_vendor = vid; g_device = did; g_hw = 0;
+        }
     }
     if (bga_v) {
         g_vendor = bga_v; g_device = bga_d; g_hw = 1;
@@ -226,6 +233,8 @@ int32_t x64_gpu_ioctl(uint32_t cmd, uint32_t arg_va)
         copy_str(in->name, "GPUdX64", 32);
         copy_str(in->backend_name,
                  g_vendor == 0x1AF4u ? "virtio-gpu-x64" :
+                 g_vendor == 0x8086u ? "intel-framebuffer-basic" :
+                 g_vendor == 0x1002u ? "amd-framebuffer-basic" :
                  g_hw ? "qemu-bga-x64" : "software-x64", 32);
         return 0;
     }
