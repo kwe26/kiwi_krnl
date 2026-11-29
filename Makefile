@@ -19,6 +19,7 @@ CC      := $(if $(filter cc,$(CC)),gcc,$(CC))
 LD      := ld
 HOSTCC  := gcc
 QEMU    ?= qemu-system-i386
+QEMU64  ?= qemu-system-x86_64
 B       := build
 
 QJS_VERSION := 2026-06-04
@@ -85,10 +86,38 @@ ALL_BINS := $(addprefix $(BIN)/,$(C_PROGS) $(sort $(DIR_PROGS)) $(JS_PROGS) $(CX
             $(patsubst rootfs/%,$(B)/root/%,$(ROOT_FILES)) \
             $(BIN)/tcc $(BIN)/gcc $(BIN)/c99 $(BIN)/ar $(SYSROOT)
 
-.PHONY: all kernel run run-nox check clean iso
+.PHONY: all kernel kernel64 run run-nox run64 check clean iso
 all: $(B)/kiwi.elf $(B)/initrd.img
 
 kernel: $(B)/kiwi.elf
+
+# ---- x86_64 migration checkpoint ----
+# Kept separate from the production i386 target while compatibility-mode
+# process and syscall paths are ported.
+K64FLAGS := -m64 -std=gnu11 -O2 -g -nostdinc -ffreestanding -fno-pie -fno-pic \
+           -fno-stack-protector -fcf-protection=none -mgeneral-regs-only -Iinclude -Wall -Wextra
+K64OBJ := $(B)/k64/boot.o $(B)/k64/main.o
+
+kernel64: $(B)/kiwi64.elf
+
+$(B)/k64/boot.o: kernel/x64/boot.S
+	@mkdir -p $(dir $@)
+	$(CC) -m64 -c $< -o $@
+
+$(B)/k64/main.o: kernel/x64/main.c
+	@mkdir -p $(dir $@)
+	$(CC) $(K64FLAGS) -c $< -o $@
+
+$(B)/kiwi64.elf: $(K64OBJ) kernel/x64/linker.ld
+	$(LD) -m elf_x86_64 -T kernel/x64/linker.ld -o $@ $(K64OBJ)
+
+# QEMU's -kernel shortcut accepts only an ELF32 Multiboot container.  The
+# contained code is still x86_64 after the bootstrap's protected-mode jump.
+$(B)/kiwi64.boot: $(B)/kiwi64.elf
+	objcopy -O elf32-i386 $< $@
+
+run64: $(B)/kiwi64.boot
+	$(QEMU64) -m 128M -kernel $(B)/kiwi64.boot -display none -serial stdio -no-reboot
 
 # ---- kernel ----
 $(B)/k/%.o: %.c
