@@ -734,6 +734,9 @@ int32_t x64_compat_syscall(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint3
     }
     if (n == 20) {
         if (a >= 16) return -9;
+        /* FIONBIO is per-fd state on i386; polling compat pipes are already
+         * nonblocking, so accept the same request for terminal clients. */
+        if (b == 0x5421u) return 0;
         if (fds[a].type == FD_FB) {
             if (b == 0x4600 && c) {
                 struct compat_fb_info *fi = (struct compat_fb_info *)(uintptr_t)c;

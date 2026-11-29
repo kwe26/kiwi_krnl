@@ -22,9 +22,9 @@ set timeout=2
 set default=0
 set gfxmode=auto
 set gfxpayload=keep
-menuentry "Kiwi x86_64 compatibility" {
-    multiboot /KIWI64.BOOT
-    module /COMPAT.K64B
+echo "Loading KIWI64 kernel and compatibility bundle..."\nmenuentry "KIWI64" {
+    echo "Loading kernel......."\n    multiboot /KIWI64.BOOT
+    echo "Loading compatibility bundle......."\n    module /COMPAT.K64B
     boot
 }
 EOF

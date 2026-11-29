@@ -314,7 +314,7 @@ static void bga_console(void)
             fb[y * fb_stride + x] = y < 38 ? 0x183d64 : 0x071526;
     console_x = 16;
     console_y = 12;
-    console_write("KIWI X86 64  COMPATIBILITY CONSOLE");
+    console_write("KIWI64  COMPATIBILITY CONSOLE");
     console_x = 16;
     console_y = 52;
 }
@@ -669,7 +669,7 @@ void kmain64(uint32_t multiboot_info)
     capture_vga_font();
     bga_console();
     print_ram_banner();
-    serial_write("KIWI X86 64 KERNEL: LONG MODE ACTIVE\n");
+    serial_write("KIWI64 KERNEL: LONG MODE ACTIVE\n");
     serial_write("LOADING I386 ELF COMPATIBILITY MODULE: ");
     if (!x64_compat_elf_start(multiboot_info))
         serial_write("NO VALID MODULE\n");

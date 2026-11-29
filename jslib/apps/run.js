@@ -1,6 +1,7 @@
 // Terminal: persistent kbash session, synchronous streaming I/O, no Run button.
 import * as sys from 'sys';
-import { Window, TextArea, TextField, C } from 'gui';
+import * as gfx from 'gfx';
+import { Window, TextArea, C, KEY } from 'gui';
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
@@ -9,7 +10,7 @@ export default {
     create(desktop, args = {}) {
         const win = new Window({ title: this.title, x: 100, y: 90, w: 640, h: 400, icon: 'run' });
         const out = win.add(new TextArea(4, 4, 300, 200, { readonly: true, color: C.silver, bg: C.black }));
-        const cmd = win.add(new TextField(4, 0, 300, args.command || '', { onEnter: () => go() }));
+        let line = args.command || '';
         let inW = -1, outR = -1, pid = 0;
 
         out.setText('Kiwi synchronous terminal. Persistent kbash; Enter runs; & uses kbash jobs.\n');
@@ -60,16 +61,37 @@ export default {
         }
 
         function go() {
-            const line = cmd.value.trim();
-            if (!line || inW < 0) return;
-            try { sys.write(inW, cmd.value + '\n'); }
+            const command = line.trim();
+            if (!command || inW < 0) return;
+            out.append('\n');
+            try { sys.write(inW, line + '\n'); }
             catch (e) { appendOutput('terminal: ' + e.message + '\n'); }
-            cmd.value = '';
+            line = '';
             win.invalidate();
         }
 
-        win.focus = cmd;
-        win.onOpen = () => { startShell(); if (args.command) go(); };
+        // A terminal is one interactive surface: type directly into its
+        // transcript instead of a detached command textbox.
+        win.focus = null;
+        win.onKey = ev => {
+            if (ev.code === KEY.ENTER) { go(); return true; }
+            if (ev.code === KEY.BACKSPACE) {
+                if (line.length) {
+                    line = line.slice(0, -1);
+                    const last = out.lines.length - 1;
+                    out.lines[last] = out.lines[last].slice(0, -1);
+                    out.invalidate();
+                }
+                return true;
+            }
+            if (ev.ch && ev.ch >= ' ' && !(ev.mods & gfx.MOD_CTRL)) {
+                line += ev.ch;
+                out.append(ev.ch);
+                return true;
+            }
+            return false;
+        };
+        win.onOpen = () => { startShell(); if (args.command) { out.append(line); go(); } };
         win.onClose = stopShell;
         win.every(20, pump);
         win.contextMenu = () => [
@@ -77,8 +99,7 @@ export default {
             { label: 'Run gfxdemo in a window', run: () => { sys.write(inW, 'gfxdemo &\n'); } },
         ];
         win.layout = (cw, ch) => {
-            out.move(4, 4, cw - 8, ch - 42);
-            cmd.move(4, ch - 31, cw - 8, 26);
+            out.move(4, 4, cw - 8, ch - 8);
         };
         return win;
     },
