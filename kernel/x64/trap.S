@@ -79,3 +79,13 @@ x64_compat_int80:
     cli
 7:  hlt
     jmp 7b
+
+.global x64_compat_fault
+.type x64_compat_fault,@function
+x64_compat_fault:
+    movb $80, %al
+    mov $0x3f8, %dx
+    out %al, (%dx)
+    cli
+8:  hlt
+    jmp 8b
