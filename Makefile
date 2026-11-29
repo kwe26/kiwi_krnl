@@ -86,7 +86,7 @@ ALL_BINS := $(addprefix $(BIN)/,$(C_PROGS) $(sort $(DIR_PROGS)) $(JS_PROGS) $(CX
             $(patsubst rootfs/%,$(B)/root/%,$(ROOT_FILES)) \
             $(BIN)/tcc $(BIN)/gcc $(BIN)/c99 $(BIN)/ar $(SYSROOT)
 
-.PHONY: all kernel kernel64 run run-nox run64 run64-nox run64-compat run64-kjs compat-bundle check clean iso
+.PHONY: all kernel kernel64 run run-nox run64 run64-nox run64-compat run64-kjs compat-bundle check clean iso iso64
 all: $(B)/kiwi.elf $(B)/initrd.img
 
 kernel: $(B)/kiwi.elf
@@ -424,6 +424,9 @@ $(B)/initrd.img: $(B)/host/mkinitrd $(ALL_BINS)
 # ---- ISO9660 image ----
 iso: all
 	sh tools/mkiso.sh $(B)/kiwi.iso
+
+iso64: $(B)/kiwi64.boot $(B)/compat-kjs.bundle
+	sh tools/mkiso64.sh $(B)/kiwi64.iso
 
 # ---- running ----
 QEMU_FLAGS := -m 128M -kernel $(B)/kiwi.elf -initrd $(B)/initrd.img \

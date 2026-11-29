@@ -19,6 +19,9 @@
 #define FG_COL 0xd9edffu
 
 static uint32_t *fb;
+static uint32_t fb_stride = 800;
+static uint32_t fb_w = 800, fb_h = 600;
+static int boot_gop;
 static int console_x, console_y;
 static uint32_t fg_col = FG_COL;
 static int ansi_state, ansi_p1, ansi_p2, ansi_has_p2;
@@ -98,11 +101,11 @@ static void draw_glyph(int x, int y, unsigned char c, uint32_t color)
             uint32_t px = (bits & (1ull << ((6 - row) * 5 + (4 - col)))) ? color : bg;
             for (int dy = 0; dy < 2; dy++)
                 for (int dx = 0; dx < 2; dx++)
-                    fb[(y + row * 2 + dy) * 800 + x + col * 2 + dx] = px;
+                    fb[(y + row * 2 + dy) * fb_stride + x + col * 2 + dx] = px;
         }
     for (int row = 0; row < 14; row++)
         for (int dx = 10; dx < 12; dx++)
-            fb[(y + row) * 800 + x + dx] = bg;
+            fb[(y + row) * fb_stride + x + dx] = bg;
 }
 static void draw_cursor(int on)
 {
@@ -110,16 +113,16 @@ static void draw_cursor(int on)
     uint32_t col = on ? fg_col : BG_COL;
     for (int dy = 12; dy < 15; dy++)
         for (int dx = 0; dx < 10; dx++)
-            fb[(console_y + dy) * 800 + console_x + dx] = col;
+            fb[(console_y + dy) * fb_stride + console_x + dx] = col;
 }
 static void console_scroll(void)
 {
     for (int y = 52; y < 582; y++)
         for (int x = 0; x < 800; x++)
-            fb[y * 800 + x] = fb[(y + 18) * 800 + x];
+            fb[y * fb_stride + x] = fb[(y + 18) * fb_stride + x];
     for (int y = 582; y < 600; y++)
         for (int x = 0; x < 800; x++)
-            fb[y * 800 + x] = BG_COL;
+            fb[y * fb_stride + x] = BG_COL;
     console_y -= 18;
 }
 static void console_newline(void)
@@ -132,7 +135,7 @@ static void console_clear_eol(void)
 {
     for (int y = console_y; y < console_y + 18 && y < 600; y++)
         for (int x = console_x; x < 800; x++)
-            fb[y * 800 + x] = BG_COL;
+            fb[y * fb_stride + x] = BG_COL;
 }
 void x64_console_byte(uint8_t c)
 {
@@ -157,7 +160,7 @@ void x64_console_byte(uint8_t c)
         } else if (c == 'J' && ansi_p1 == 2) {
             for (int y = 52; y < 600; y++)
                 for (int x = 0; x < 800; x++)
-                    fb[y * 800 + x] = BG_COL;
+                    fb[y * fb_stride + x] = BG_COL;
             console_x = 16; console_y = 52;
         } else if (c == 'H' || c == 'f') {
             int row = ansi_p1 > 0 ? ansi_p1 - 1 : 0;
@@ -293,18 +296,22 @@ static void serial_write(const char *s)
 }
 static void bga_console(void)
 {
-    vbe_write(VBE_ENABLE, 0);
-    vbe_write(VBE_XRES, 800);
-    vbe_write(VBE_YRES, 600);
-    vbe_write(VBE_BPP, 32);
-    vbe_write(VBE_VIRT_W, 800);
-    vbe_write(VBE_XOFF, 0);
-    vbe_write(VBE_YOFF, 0);
-    vbe_write(VBE_ENABLE, VBE_ENABLED | VBE_LFB);
-    fb = (uint32_t *)(uintptr_t)FB_PHYS;
-    for (int y = 0; y < 600; y++)
-        for (int x = 0; x < 800; x++)
-            fb[y * 800 + x] = y < 38 ? 0x183d64 : 0x071526;
+    if (!boot_gop) {
+        vbe_write(VBE_ENABLE, 0);
+        vbe_write(VBE_XRES, 800);
+        vbe_write(VBE_YRES, 600);
+        vbe_write(VBE_BPP, 32);
+        vbe_write(VBE_VIRT_W, 800);
+        vbe_write(VBE_XOFF, 0);
+        vbe_write(VBE_YOFF, 0);
+        vbe_write(VBE_ENABLE, VBE_ENABLED | VBE_LFB);
+        fb = (uint32_t *)(uintptr_t)FB_PHYS;
+        fb_w = fb_stride = 800;
+        fb_h = 600;
+    }
+    for (uint32_t y = 0; y < fb_h; y++)
+        for (uint32_t x = 0; x < fb_w; x++)
+            fb[y * fb_stride + x] = y < 38 ? 0x183d64 : 0x071526;
     console_x = 16;
     console_y = 12;
     console_write("KIWI X86 64  COMPATIBILITY CONSOLE");
@@ -316,7 +323,6 @@ extern int x64_compat_elf_start(uint32_t mbi_addr);
 static uint8_t x64_kernel_stack[16384] __attribute__((aligned(16)));
 uint64_t x64_total_ram_bytes = 128ull * 1024 * 1024;
 uint8_t x64_vga_font[4096];
-static uint32_t fb_w = 800, fb_h = 600;
 static int fb_gfx_active;
 
 static void capture_vga_font(void)
@@ -375,7 +381,7 @@ static void sod_rect(uint32_t *px, int x, int y, int w, int h, uint32_t col)
     for (int j = 0; j < h; j++)
         for (int i = 0; i < w; i++)
             if (x + i >= 0 && x + i < 800 && y + j >= 0 && y + j < 600)
-                px[(y + j) * 800 + (x + i)] = col;
+                px[(y + j) * fb_stride + (x + i)] = col;
 }
 
 static void sod_text(uint32_t *px, int x, int y, const char *s, uint32_t col, int scale)
@@ -391,7 +397,7 @@ static void sod_text(uint32_t *px, int x, int y, const char *s, uint32_t col, in
                         int px_x = x + c * scale + sx;
                         int px_y = y + r * scale + sy;
                         if (px_x >= 0 && px_x < 800 && px_y >= 0 && px_y < 600)
-                            px[px_y * 800 + px_x] = col;
+                            px[px_y * fb_stride + px_x] = col;
                     }
             }
         }
@@ -418,7 +424,7 @@ void x64_sod64_panic(uint64_t vec, uint64_t rip, uint64_t cr2)
         uint32_t g = (uint32_t)(10 + (y * 12) / 600);
         uint32_t b = (uint32_t)(28 + (y * 36) / 600);
         uint32_t col = (r << 16) | (g << 8) | b;
-        for (int x = 0; x < 800; x++) px[y * 800 + x] = col;
+        for (int x = 0; x < 800; x++) px[y * fb_stride + x] = col;
     }
     /* Modern compatibility-style card with blue-red accents */
     sod_rect(px, 72, 76, 656, 448, 0x111827u);
@@ -636,8 +642,28 @@ static void print_ram_banner(void)
     serial_write(buf);
 }
 
+static void x64_boot_framebuffer(uint32_t mbi_addr)
+{
+    const uint8_t *mb = (const uint8_t *)(uintptr_t)mbi_addr;
+    uint32_t flags = *(const uint32_t *)(mb + 0);
+    if (!(flags & (1u << 12))) return;
+    uint64_t addr = *(const uint64_t *)(mb + 88);
+    uint32_t pitch = *(const uint32_t *)(mb + 96);
+    uint32_t width = *(const uint32_t *)(mb + 100);
+    uint32_t height = *(const uint32_t *)(mb + 104);
+    uint8_t bpp = *(const uint8_t *)(mb + 108);
+    if (!addr || !pitch || !width || !height || bpp != 32 || addr >= (16ull << 30))
+        return;
+    fb = (uint32_t *)(uintptr_t)addr;
+    fb_stride = pitch / 4;
+    fb_w = width;
+    fb_h = height;
+    boot_gop = 1;
+}
+
 void kmain64(uint32_t multiboot_info)
 {
+    x64_boot_framebuffer(multiboot_info);
     x64_cpu_init((uint64_t)(uintptr_t)x64_kernel_stack + sizeof x64_kernel_stack);
     detect_ram(multiboot_info);
     capture_vga_font();

@@ -2,7 +2,7 @@
 // startx - launch the newer Deskie desktop environment and its Ki counterpart apps.
 import * as sys from 'sys';
 
-const pid = sys.spawn('/bin/deskie', ['deskie', ...sys.argv.slice(1)]);
+// The x64/default graphical session is always Deskie; do not forward a caller-supplied program.\nconst pid = sys.spawn('/bin/deskie', ['deskie']);
 if (pid < 0) {
     sys.write(2, 'startx: failed to launch /bin/deskie\n');
     sys.exit(1);
