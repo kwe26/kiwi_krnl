@@ -96,13 +96,21 @@ kernel: $(B)/kiwi.elf
 # process and syscall paths are ported.
 K64FLAGS := -m64 -std=gnu11 -O2 -g -nostdinc -ffreestanding -fno-pie -fno-pic \
            -fno-stack-protector -fcf-protection=none -mgeneral-regs-only -Iinclude -Wall -Wextra
-K64OBJ := $(B)/k64/boot.o $(B)/k64/main.o
+K64OBJ := $(B)/k64/boot.o $(B)/k64/trap.o $(B)/k64/cpu.o $(B)/k64/main.o
 
 kernel64: $(B)/kiwi64.elf
 
 $(B)/k64/boot.o: kernel/x64/boot.S
 	@mkdir -p $(dir $@)
 	$(CC) -m64 -c $< -o $@
+
+$(B)/k64/trap.o: kernel/x64/trap.S
+	@mkdir -p $(dir $@)
+	$(CC) -m64 -c $< -o $@
+
+$(B)/k64/cpu.o: kernel/x64/cpu.c
+	@mkdir -p $(dir $@)
+	$(CC) $(K64FLAGS) -c $< -o $@
 
 $(B)/k64/main.o: kernel/x64/main.c
 	@mkdir -p $(dir $@)

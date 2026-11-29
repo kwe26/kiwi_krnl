@@ -78,9 +78,13 @@ static void bga_screen(void)
     fill(fb, 272, 424, 256, 4, 0x5bc6ff);
     fill(fb, 272, 424, 108, 4, 0xb6edff);
 }
+extern void x64_cpu_init(uint64_t kernel_rsp0);
+static uint8_t x64_kernel_stack[16384] __attribute__((aligned(16)));
+
 void kmain64(uint32_t multiboot_info)
 {
     (void)multiboot_info;
+    x64_cpu_init((uint64_t)(uintptr_t)x64_kernel_stack + sizeof x64_kernel_stack);
     bga_screen();
     serial_write("\nKiwi x86_64 kernel: long mode and XRGB8888 display active\n");
     serial_write("KJS waits for the 32-bit compatibility process ABI.\n");

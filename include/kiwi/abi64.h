@@ -33,6 +33,13 @@
 #define KIWI64_USER_TOP  0x0000800000000000ull /* first non-canonical half */
 #define KIWI64_MMAP_BASE 0x0000004000000000ull
 
+#define KIWI64_KCODE_SEL         0x08u
+#define KIWI64_KDATA_SEL         0x10u
+#define KIWI64_TSS_SEL           0x18u
+#define KIWI64_COMPAT_UCODE_SEL  0x2bu
+#define KIWI64_USER_DATA_SEL     0x33u
+#define KIWI64_USER64_CODE_SEL   0x3bu
+
 typedef uint64_t kiwi64_addr_t;
 typedef uint64_t kiwi64_size_t;
 typedef int64_t  kiwi64_ssize_t;
