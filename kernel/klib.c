@@ -129,7 +129,7 @@ int kvsnprintf(char *buf, size_t n, const char *fmt, va_list ap)
             if (!s) s = "(null)";
             len = (int)strlen(s);
             break;
-        case 'd': case 'u': case 'x': case 'p': {
+        case 'd': case 'u': case 'x': case 'X': case 'p': {
             uint64_t v;
             int neg = 0, base = *fmt == 'd' || *fmt == 'u' ? 10 : 16;
             if (lng >= 2)
@@ -145,7 +145,7 @@ int kvsnprintf(char *buf, size_t n, const char *fmt, va_list ap)
             int rl = 0;
             do {
                 uint32_t dg = (uint32_t)(v % base);
-                r[rl++] = (char)(dg < 10 ? '0' + dg : 'a' + dg - 10);
+                r[rl++] = (char)(dg < 10 ? '0' + dg : (*fmt == 'X' ? 'A' : 'a') + dg - 10);
                 v /= base;
             } while (v);
             if (neg) tmp[len++] = '-';
@@ -207,6 +207,19 @@ uint32_t klog_read(char *dst, uint32_t off, uint32_t n)
     return n;
 }
 
+uint32_t klog_len(void)
+{
+    return klog_pos > KLOG_SIZE ? KLOG_SIZE : klog_pos;
+}
+
+/* record a line in the log without printing it (panic reports) */
+void klog_note(const char *s)
+{
+    klog_write("*** panic: ", 11);
+    klog_write(s, strlen(s));
+    klog_write("\n", 1);
+}
+
 void kprintf(const char *fmt, ...)
 {
     char buf[512];
@@ -219,15 +232,3 @@ void kprintf(const char *fmt, ...)
     console_write(buf, len);
 }
 
-void panic(const char *fmt, ...)
-{
-    char buf[256];
-    va_list ap;
-    cli();
-    va_start(ap, fmt);
-    kvsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    kprintf("\n\033[1;31m*** KERNEL PANIC: %s\033[0m\n", buf);
-    for (;;)
-        hlt();
-}

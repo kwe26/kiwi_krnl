@@ -1,0 +1,37 @@
+// <cwchar> - Kiwi C++: the C header <wchar.h> in namespace std
+#pragma once
+#include <wchar.h>
+namespace std {
+using ::wint_t;
+using ::mbstate_t;
+using ::wcslen;
+using ::wcscpy;
+using ::wcsncpy;
+using ::wcscat;
+using ::wcscmp;
+using ::wcsncmp;
+using ::wcschr;
+using ::wcsrchr;
+using ::wcsstr;
+using ::wmemcpy;
+using ::wmemmove;
+using ::wmemset;
+using ::wmemcmp;
+using ::wmemchr;
+using ::wcstol;
+using ::wcstoul;
+using ::wcstod;
+using ::btowc;
+using ::wctob;
+using ::mbsinit;
+using ::mbrlen;
+using ::mbrtowc;
+using ::wcrtomb;
+using ::mbsrtowcs;
+using ::wcsrtombs;
+using ::fgetwc;
+using ::fputwc;
+using ::getwchar;
+using ::putwchar;
+using ::fputws;
+}

@@ -24,7 +24,7 @@ struct idt_entry {
     uint16_t off_hi;
 } __attribute__((packed));
 
-static struct gdt_entry gdt[6];
+static struct gdt_entry gdt[8];
 static struct tss tss;
 static struct idt_entry idt[256];
 volatile uint32_t ticks;
@@ -55,9 +55,15 @@ void gdt_init(void)
     tss.ss0 = KDATA_SEL;
     tss.iomap = sizeof tss;
     gdt_set(5, (uint32_t)&tss, sizeof tss - 1, 0x89, 0x00);
+    gdt_set(6, 0, 0xFFFFF, 0xF2, 0xCF);    /* user data, base = thread TLS */
     gdtr.limit = sizeof gdt - 1;
     gdtr.base = (uint32_t)gdt;
     gdt_flush((uint32_t)&gdtr);
+}
+
+void tls_set_desc(uint32_t base)
+{
+    gdt_set(6, base, 0xFFFFF, 0xF2, 0xCF);
 }
 
 void tss_set_kstack(uint32_t esp0)
@@ -194,7 +200,7 @@ void isr_dispatch(struct regs *r)
                     current->name, current->pid, nm, r->eip);
             do_exit(11);       /* SIGSEGV */
         }
-        panic("%s (err=%x) at eip=%x", nm, r->err, r->eip);
+        kpanic(KP_UNEXPECTED_KERNEL_TRAP, r, "%s (vector %d, err=%x) in kernel mode", nm, r->int_no, r->err);
     } else if (r->int_no < 48) {
         int irq = (int)r->int_no - 32;
         if (irq == 0) {

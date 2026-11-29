@@ -1,0 +1,48 @@
+// <cstdlib> - Kiwi C++: the C header <stdlib.h> in namespace std
+#pragma once
+#include <stdlib.h>
+namespace std {
+using ::size_t;
+using ::div_t;
+using ::ldiv_t;
+using ::lldiv_t;
+using ::malloc;
+using ::calloc;
+using ::realloc;
+using ::free;
+using ::aligned_alloc;
+using ::exit;
+using ::_Exit;
+using ::abort;
+using ::atexit;
+using ::quick_exit;
+using ::at_quick_exit;
+using ::system;
+using ::getenv;
+using ::atoi;
+using ::atol;
+using ::atoll;
+using ::atof;
+using ::strtol;
+using ::strtoul;
+using ::strtoll;
+using ::strtoull;
+using ::strtod;
+using ::strtof;
+using ::strtold;
+using ::div;
+using ::ldiv;
+using ::lldiv;
+using ::rand;
+using ::srand;
+using ::qsort;
+using ::bsearch;
+using ::mblen;
+using ::mbtowc;
+using ::wctomb;
+using ::mbstowcs;
+using ::wcstombs;
+inline long abs(long x) { return x < 0 ? -x : x; }
+inline long long abs(long long x) { return x < 0 ? -x : x; }
+using ::abs; using ::labs; using ::llabs;
+}

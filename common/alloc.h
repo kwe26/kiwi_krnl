@@ -30,5 +30,6 @@ void  *aheap_alloc(struct aheap *h, size_t n);
 void   aheap_free(struct aheap *h, void *p);
 void  *aheap_realloc(struct aheap *h, void *p, size_t n);
 size_t aheap_usable(const void *p);
+void  *aheap_memalign(struct aheap *h, size_t align, size_t n);
 
 #endif

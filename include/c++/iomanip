@@ -1,0 +1,19 @@
+// <iomanip> - Kiwi C++: setw, setprecision, setfill, setbase
+#pragma once
+#include <ostream>
+
+namespace std {
+struct __kiwi_setw { int n; };
+struct __kiwi_setprec { int n; };
+struct __kiwi_setfill { char c; };
+struct __kiwi_setbase { int b; };
+inline __kiwi_setw setw(int n) { return { n }; }
+inline __kiwi_setprec setprecision(int n) { return { n }; }
+inline __kiwi_setfill setfill(char c) { return { c }; }
+inline __kiwi_setbase setbase(int b) { return { b }; }
+inline ostream &operator<<(ostream &o, __kiwi_setw m) { o.width(m.n); return o; }
+inline ostream &operator<<(ostream &o, __kiwi_setprec m) { o.precision(m.n); return o; }
+inline ostream &operator<<(ostream &o, __kiwi_setfill m) { o.fill(m.c); return o; }
+inline ostream &operator<<(ostream &o, __kiwi_setbase m)
+{ o.setf(m.b == 16 ? ios_base::hex : m.b == 8 ? ios_base::oct : ios_base::dec, ios_base::basefield); return o; }
+}

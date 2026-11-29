@@ -1,0 +1,49 @@
+// <utility> - Kiwi C++: move, forward, swap, pair
+#pragma once
+#include <type_traits>
+
+namespace std {
+template <class T> constexpr remove_reference_t<T> &&move(T &&t) noexcept
+{ return static_cast<remove_reference_t<T> &&>(t); }
+template <class T> constexpr T &&forward(remove_reference_t<T> &t) noexcept { return static_cast<T &&>(t); }
+template <class T> constexpr T &&forward(remove_reference_t<T> &&t) noexcept { return static_cast<T &&>(t); }
+template <class T> constexpr void swap(T &a, T &b) noexcept { T t(std::move(a)); a = std::move(b); b = std::move(t); }
+template <class T, size_t N> constexpr void swap(T (&a)[N], T (&b)[N]) noexcept
+{ for (size_t i = 0; i < N; i++) swap(a[i], b[i]); }
+template <class T, class U = T> constexpr T exchange(T &obj, U &&v)
+{ T old = std::move(obj); obj = std::forward<U>(v); return old; }
+template <class T> constexpr const T &as_const(T &t) noexcept { return t; }
+
+template <class A, class B> struct pair {
+    using first_type = A;
+    using second_type = B;
+    A first;
+    B second;
+    constexpr pair() : first(), second() {}
+    constexpr pair(const A &a, const B &b) : first(a), second(b) {}
+    template <class U, class V> constexpr pair(U &&a, V &&b) : first(std::forward<U>(a)), second(std::forward<V>(b)) {}
+    template <class U, class V> constexpr pair(const pair<U, V> &p) : first(p.first), second(p.second) {}
+    pair(const pair &) = default;
+    pair(pair &&) = default;
+    pair &operator=(const pair &) = default;
+    pair &operator=(pair &&) = default;
+    void swap(pair &o) { std::swap(first, o.first); std::swap(second, o.second); }
+};
+template <class A, class B> pair(A, B) -> pair<A, B>;
+template <class A, class B> constexpr pair<decay_t<A>, decay_t<B>> make_pair(A &&a, B &&b)
+{ return pair<decay_t<A>, decay_t<B>>(std::forward<A>(a), std::forward<B>(b)); }
+template <class A, class B> constexpr bool operator==(const pair<A, B> &x, const pair<A, B> &y)
+{ return x.first == y.first && x.second == y.second; }
+template <class A, class B> constexpr bool operator!=(const pair<A, B> &x, const pair<A, B> &y) { return !(x == y); }
+template <class A, class B> constexpr bool operator<(const pair<A, B> &x, const pair<A, B> &y)
+{ return x.first < y.first || (!(y.first < x.first) && x.second < y.second); }
+
+template <class T, T... I> struct integer_sequence { static constexpr size_t size() noexcept { return sizeof...(I); } };
+template <size_t... I> using index_sequence = integer_sequence<size_t, I...>;
+template <class T, T N> using make_integer_sequence = integer_sequence<T, __integer_pack(N)...>;
+template <size_t N> using make_index_sequence = make_integer_sequence<size_t, N>;
+template <class... T> using index_sequence_for = make_index_sequence<sizeof...(T)>;
+
+struct in_place_t { explicit in_place_t() = default; };
+inline constexpr in_place_t in_place{};
+}

@@ -104,7 +104,7 @@ void pmm_free(uint32_t pa)
 {
     uint32_t f = pa / PAGE_SIZE;
     if (f >= pmm_max_frame || !used(f))
-        panic("pmm_free: bad frame %x", pa);
+        kpanic(KP_MEMORY_MANAGEMENT, 0, "pmm_free: bad frame %x", pa);
     set_free(f);
     pmm_free_frames++;
 }

@@ -1,0 +1,94 @@
+// <map> - Kiwi C++: std::map and std::set as sorted arrays.
+// Lookups are O(log n), inserts O(n): simple and compact, fine for the
+// table sizes of Kiwi programs.  Iterators are invalidated by insert/erase.
+#pragma once
+#include <vector>
+#include <utility>
+#include <functional>
+#include <algorithm>
+#include <__kiwi_abort>
+
+namespace std {
+template <class K, class V, class Cmp = less<K>> class map {
+public:
+    using key_type = K;
+    using mapped_type = V;
+    using value_type = pair<K, V>;
+    using iterator = value_type *;
+    using const_iterator = const value_type *;
+private:
+    vector<value_type> v;
+    Cmp cmp;
+    iterator lb(const K &k)
+    { return std::lower_bound(v.begin(), v.end(), k, [this](const value_type &e, const K &x) { return cmp(e.first, x); }); }
+    const_iterator lb(const K &k) const
+    { return std::lower_bound(v.begin(), v.end(), k, [this](const value_type &e, const K &x) { return cmp(e.first, x); }); }
+    bool hit(const_iterator it, const K &k) const { return it != v.end() && !cmp(k, it->first); }
+public:
+    map() = default;
+    map(initializer_list<value_type> l) { for (auto &e : l) insert(e); }
+    iterator begin() { return v.begin(); }
+    iterator end() { return v.end(); }
+    const_iterator begin() const { return v.begin(); }
+    const_iterator end() const { return v.end(); }
+    size_t size() const { return v.size(); }
+    bool empty() const { return v.empty(); }
+    void clear() { v.clear(); }
+    iterator find(const K &k) { iterator it = lb(k); return hit(it, k) ? it : end(); }
+    const_iterator find(const K &k) const { const_iterator it = lb(k); return hit(it, k) ? it : end(); }
+    size_t count(const K &k) const { return hit(lb(k), k) ? 1 : 0; }
+    bool contains(const K &k) const { return count(k) != 0; }
+    iterator lower_bound(const K &k) { return lb(k); }
+    V &operator[](const K &k)
+    {
+        iterator it = lb(k);
+        if (!hit(it, k)) it = v.insert(it, value_type(k, V()));
+        return it->second;
+    }
+    V &at(const K &k) { iterator it = find(k); if (it == end()) __kiwi_cxx_fatal("map::at: key not found"); return it->second; }
+    const V &at(const K &k) const { const_iterator it = find(k); if (it == end()) __kiwi_cxx_fatal("map::at: key not found"); return it->second; }
+    pair<iterator, bool> insert(const value_type &e)
+    {
+        iterator it = lb(e.first);
+        if (hit(it, e.first)) return { it, false };
+        return { v.insert(it, e), true };
+    }
+    template <class... A> pair<iterator, bool> emplace(A &&...a) { return insert(value_type(std::forward<A>(a)...)); }
+    pair<iterator, bool> insert_or_assign(const K &k, const V &val)
+    {
+        iterator it = lb(k);
+        if (hit(it, k)) { it->second = val; return { it, false }; }
+        return { v.insert(it, value_type(k, val)), true };
+    }
+    size_t erase(const K &k) { iterator it = find(k); if (it == end()) return 0; v.erase(it); return 1; }
+    iterator erase(iterator it) { return v.erase(it); }
+};
+
+template <class K, class Cmp = less<K>> class set {
+    vector<K> v;
+    Cmp cmp;
+    const K *lb(const K &k) const
+    { return std::lower_bound(v.begin(), v.end(), k, [this](const K &a, const K &b) { return cmp(a, b); }); }
+public:
+    using value_type = K;
+    using iterator = const K *;
+    using const_iterator = const K *;
+    set() = default;
+    set(initializer_list<K> l) { for (auto &e : l) insert(e); }
+    const K *begin() const { return v.begin(); }
+    const K *end() const { return v.end(); }
+    size_t size() const { return v.size(); }
+    bool empty() const { return v.empty(); }
+    void clear() { v.clear(); }
+    const K *find(const K &k) const { const K *it = lb(k); return it != v.end() && !cmp(k, *it) ? it : v.end(); }
+    size_t count(const K &k) const { return find(k) != v.end(); }
+    bool contains(const K &k) const { return count(k) != 0; }
+    pair<const K *, bool> insert(const K &k)
+    {
+        const K *it = lb(k);
+        if (it != v.end() && !cmp(k, *it)) return { it, false };
+        return { v.insert(it, k), true };
+    }
+    size_t erase(const K &k) { const K *it = find(k); if (it == v.end()) return 0; v.erase(it); return 1; }
+};
+}

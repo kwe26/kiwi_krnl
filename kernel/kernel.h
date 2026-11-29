@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdarg.h>
 #include <kiwi/abi.h>
+#include <kiwi/panic.h>
 
 #define PAGE_SIZE   4096u
 #define PAGE_MASK   (~(PAGE_SIZE - 1))
@@ -59,7 +60,15 @@ int    ksnprintf(char *buf, size_t n, const char *fmt, ...);
 int    kvsnprintf(char *buf, size_t n, const char *fmt, va_list ap);
 void   kprintf(const char *fmt, ...);
 uint32_t klog_read(char *dst, uint32_t off, uint32_t n);
-void   panic(const char *fmt, ...) __attribute__((noreturn));
+uint32_t klog_len(void);
+void   klog_note(const char *s);
+
+/* ---- panic.c: the blue screen ---- */
+void   kpanic(uint32_t code, struct regs *r, const char *fmt, ...) __attribute__((noreturn));
+#define panic(...) kpanic(KP_KERNEL_PANIC, 0, __VA_ARGS__)
+const char *kpanic_name(uint32_t code);
+extern int kpanic_active;
+const char *ksym_lookup(uint32_t addr, uint32_t *off);
 
 /* ---- console.c ---- */
 void console_init(void);
@@ -116,21 +125,24 @@ extern uint32_t kheap_start, kheap_size;
 #define PTE_PHYS 0x400      /* avail bit: device memory, not a tracked frame */
 
 struct proc;
+struct vmspace;
 void      vmm_init(void);
 uint32_t  vmm_new_pd(void);
-void      vmm_free_pd(struct proc *owner, uint32_t pd);
+void      vmm_free_pd(struct vmspace *vm, uint32_t pd);
 uint32_t *vmm_pte(uint32_t pd, uint32_t va, int create);
-uint8_t  *vmm_user_page(struct proc *owner, uint32_t pd, uint32_t va, int alloc);
-int       vmm_copy_space(struct proc *dst, uint32_t dpd, uint32_t spd);
-void      vmm_unmap_range(struct proc *owner, uint32_t pd, uint32_t start, uint32_t end);
+uint8_t  *vmm_user_page(struct vmspace *vm, uint32_t pd, uint32_t va, int alloc);
+int       vmm_copy_space(struct vmspace *dst, uint32_t dpd, uint32_t spd);
+int       vmm_protect(struct vmspace *vm, uint32_t pd, uint32_t addr, uint32_t len, int prot);
+void      vmm_map_mmio(uint32_t phys, uint32_t size);
+void      vmm_unmap_range(struct vmspace *vm, uint32_t pd, uint32_t start, uint32_t end);
 void      page_fault(struct regs *r);
 extern uint32_t kernel_pd;
 
 /* ---- zram.c: compressed memory ---- */
 void     zram_init(void);
-uint32_t uframe_alloc(struct proc *owner, uint32_t pd, uint32_t va);
+uint32_t uframe_alloc(struct vmspace *vm, uint32_t pd, uint32_t va);
 void     uframe_release(uint32_t pa);
-int      zram_page_in(struct proc *owner, uint32_t pd, uint32_t va, uint32_t *pte);
+int      zram_page_in(struct vmspace *vm, uint32_t pd, uint32_t va, uint32_t *pte);
 void     zram_slot_free(uint32_t slot);
 void     zram_slot_dup(uint32_t slot);
 void     zram_idle_scan(void);
@@ -164,49 +176,76 @@ int           path_normalize(const char *path, const char *cwd, char *out, size_
 
 /* ---- proc.c ---- */
 #define NPROC 64
-#define NFD   16
+#define NFD   64
 
 enum { P_UNUSED, P_READY, P_BLOCKED, P_ZOMBIE };
 
 struct file;
 
+/* An address space shared by one process and all of its threads.  Page
+ * frames and zram reverse maps point here, so it outlives any single
+ * thread. */
+struct vmspace {
+    int      refs;              /* live procs (threads) using this space */
+    uint32_t pd;                /* page directory (physical == virtual) */
+    uint32_t heap_start, brk;
+    uint32_t nvma, mmap_next;
+    struct kiwi_vma vma[48];
+    struct file *fds[NFD];
+    uint32_t resident, compressed;
+};
+
 struct proc {
-    int      pid, ppid, pgid;
+    int      pid, ppid, pgid, uid;
     int      state;
     char     name[32];
     uint32_t kstack;        /* base of kernel stack allocation */
     uint32_t kesp;          /* saved kernel esp */
-    uint32_t pd;            /* page directory (physical == virtual) */
-    uint32_t heap_start, brk;
-    struct file *fds[NFD];
+    struct vmspace *vm;
     char     cwd[256];
     int      exit_status;
     void    *wait_chan;
     uint32_t wake_tick;
     int      killed;
     uint8_t *fpu_raw, *fpu;  /* fxsave area (16-byte aligned) */
-    uint32_t resident, compressed;
     uint32_t ticks;
     struct regs *tf;
     int      iopl;
-    uint32_t nvma, mmap_next;
-    struct kiwi_vma vma[8];
+    int      compat_linux;               /* limited i386 Linux syscall ABI */
+    int      compat_trace;               /* emit /dev/compat trace records */
+    uint32_t tls_base;                   /* user %fs base (TEB) */
+    int      is_thread;
+    struct proc *next_dead;              /* deferred kstack reclaim */
 };
 
 extern struct proc procs[NPROC];
 extern struct proc *current;
 extern int need_resched;
 
+#define TLS_SEL 0x33        /* GDT entry 6: per-thread %fs */
+void tls_set_desc(uint32_t base);
+
 void proc_init(void);
 void schedule(void);
 void sleep_on(void *chan);
 void wakeup(void *chan);
+void wakeup_n(void *chan, int n);
+struct vmspace *vm_create(void);
+void vm_ref(struct vmspace *vm);
+void vm_unref(struct vmspace *vm);
+void tls_set_base(uint32_t base);
+int  proc_thread_create(uint32_t entry, uint32_t stack_top, uint32_t arg, uint32_t tls_base);
+int  proc_set_thread_area(uint32_t base);
+int  proc_futex(uint32_t *uaddr, int op, uint32_t val, uint32_t timeout_ms);
+int  proc_mprotect(uint32_t addr, uint32_t len, int prot);
 void do_exit(int status) __attribute__((noreturn));
 int  proc_fork(struct regs *r);
 int  proc_execve(struct regs *r, const char *path, char *const *uargv);
 int  proc_spawn(const struct kiwi_spawn *sp);
 int  proc_waitpid(int pid, int *status, int options);
 int  proc_kill(int pid, int sig);
+int account_call(unsigned op, unsigned uid, struct kiwi_account *arg);
+int compatd_running(void);
 void proc_kill_pgrp(int pgid);
 int  proc_list(struct kiwi_procinfo *buf, int max);
 int  proc_sbrk(int incr);
@@ -232,8 +271,11 @@ struct file *file_dup(struct file *f);
 void         file_close(struct file *f);
 int          fd_alloc(struct proc *p, struct file *f);
 
+void compat_trace_record(uint32_t linux_nr, uint32_t kiwi_nr, const char *linux_name, const char *kiwi_name,
+                         uint32_t arg0, uint32_t arg1, uint32_t arg2, int result);
+
 /* ---- dev.c: character devices ---- */
-enum { DEV_NULL, DEV_ZERO, DEV_KMSG, DEV_FB, DEV_INPUT, DEV_TTY, NDEV };
+enum { DEV_NULL, DEV_ZERO, DEV_KMSG, DEV_FB, DEV_INPUT, DEV_TTY, DEV_GPU, DEV_NET, DEV_COMPAT, DEV_SHM, NDEV };
 struct devops {
     const char *name;
     int      (*open)(struct file *f);
@@ -251,6 +293,9 @@ void dev_init(void);
 extern struct kiwi_pcidev pci_devs[PCI_MAX];
 extern int pci_ndev;
 void     pci_init(void);
+void     gpu_init(void);
+int      gpu_driver_pid(void);
+void     net_init(void);
 uint32_t pci_read(int bus, int dev, int fn, int off);
 struct kiwi_pcidev *pci_find(uint16_t vendor, uint16_t device);
 extern uint8_t vga_font[4096];
@@ -268,8 +313,8 @@ int  input_read(uint8_t *ubuf, uint32_t n, int timeout_ms);
 /* ---- mman.c, kinfo.c ---- */
 #define VMA_ANON 1
 #define VMA_PHYS 2
-void vma_reset(struct proc *p);
-int  vma_anon(struct proc *p, uint32_t addr);
+void vma_reset(struct vmspace *vm);
+int  vma_anon(struct vmspace *vm, uint32_t addr);
 int  sys_mmap(const struct kiwi_mmap *u);
 int  sys_munmap(uint32_t addr, uint32_t len);
 int  sys_kinfo(int what, int arg, uint8_t *ubuf, uint32_t len);
@@ -286,6 +331,8 @@ int  user_ok(const void *p, size_t n);
 /* ---- misc ---- */
 extern uint32_t boot_epoch;
 extern char kernel_cmdline[256];
+const char *cmdline_get(const char *key, char *out, size_t n);
+uint32_t cmdline_atou(const char *s);
 void rtc_init(void);
 void poweroff(void) __attribute__((noreturn));
 

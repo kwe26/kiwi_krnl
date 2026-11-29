@@ -1,0 +1,64 @@
+// <functional> - Kiwi C++: std::function, comparison objects, std::hash
+#pragma once
+#include <utility>
+#include <new>
+#include <string>
+#include <__kiwi_abort>
+
+namespace std {
+template <class T = void> struct less { constexpr bool operator()(const T &a, const T &b) const { return a < b; } };
+template <class T = void> struct greater { constexpr bool operator()(const T &a, const T &b) const { return b < a; } };
+template <class T = void> struct equal_to { constexpr bool operator()(const T &a, const T &b) const { return a == b; } };
+template <class T = void> struct plus { constexpr T operator()(const T &a, const T &b) const { return a + b; } };
+template <class T = void> struct minus { constexpr T operator()(const T &a, const T &b) const { return a - b; } };
+template <class T = void> struct multiplies { constexpr T operator()(const T &a, const T &b) const { return a * b; } };
+template <> struct less<void> { template <class A, class B> constexpr bool operator()(const A &a, const B &b) const { return a < b; } };
+template <> struct greater<void> { template <class A, class B> constexpr bool operator()(const A &a, const B &b) const { return b < a; } };
+
+template <class F, class... A> constexpr decltype(auto) invoke(F &&f, A &&...a) { return std::forward<F>(f)(std::forward<A>(a)...); }
+
+template <class> class function;
+template <class R, class... A> class function<R(A...)> {
+    struct base {
+        virtual R call(A...) = 0;
+        virtual base *clone() const = 0;
+        virtual ~base() = default;
+    };
+    template <class F> struct impl : base {
+        F f;
+        impl(F x) : f(std::move(x)) {}
+        R call(A... a) override { return f(std::forward<A>(a)...); }
+        base *clone() const override { return new impl(f); }
+    };
+    base *b = nullptr;
+public:
+    function() noexcept = default;
+    function(decltype(nullptr)) noexcept {}
+    template <class F, class = enable_if_t<!is_same<decay_t<F>, function>::value>>
+    function(F f) : b(new impl<F>(std::move(f))) {}
+    function(const function &o) : b(o.b ? o.b->clone() : nullptr) {}
+    function(function &&o) noexcept : b(o.b) { o.b = nullptr; }
+    ~function() { delete b; }
+    function &operator=(function o) noexcept { std::swap(b, o.b); return *this; }
+    function &operator=(decltype(nullptr)) noexcept { delete b; b = nullptr; return *this; }
+    R operator()(A... a) const
+    {
+        if (!b) __kiwi_cxx_fatal("std::function: call of an empty function");
+        return b->call(std::forward<A>(a)...);
+    }
+    explicit operator bool() const noexcept { return b != nullptr; }
+};
+
+template <class T> struct hash;
+#define __KIWI_HASH_INT(T) template <> struct hash<T> { size_t operator()(T v) const noexcept { return (size_t)v * 2654435761u; } };
+__KIWI_HASH_INT(bool) __KIWI_HASH_INT(char) __KIWI_HASH_INT(signed char) __KIWI_HASH_INT(unsigned char)
+__KIWI_HASH_INT(short) __KIWI_HASH_INT(unsigned short) __KIWI_HASH_INT(int) __KIWI_HASH_INT(unsigned)
+__KIWI_HASH_INT(long) __KIWI_HASH_INT(unsigned long)
+#undef __KIWI_HASH_INT
+template <> struct hash<long long> { size_t operator()(long long v) const noexcept { return __kiwi_hash_bytes(&v, sizeof v); } };
+template <> struct hash<unsigned long long> { size_t operator()(unsigned long long v) const noexcept { return __kiwi_hash_bytes(&v, sizeof v); } };
+template <> struct hash<double> { size_t operator()(double v) const noexcept { return v == 0 ? 0 : __kiwi_hash_bytes(&v, sizeof v); } };
+template <> struct hash<string> { size_t operator()(const string &s) const noexcept { return __kiwi_hash_bytes(s.data(), s.size()); } };
+template <> struct hash<string_view> { size_t operator()(string_view s) const noexcept { return __kiwi_hash_bytes(s.data(), s.size()); } };
+template <class T> struct hash<T *> { size_t operator()(T *p) const noexcept { return (size_t)p >> 2; } };
+}

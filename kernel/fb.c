@@ -143,7 +143,8 @@ void fb_text_mode(void)
     vga_font_io(1);
     fbi.graphics = 0;
     console_shadow(0);
-    kprintf("fb: back to text mode\n");
+    if (!kpanic_active)
+        kprintf("fb: back to text mode\n");
 }
 
 void fb_get_info(struct kiwi_fb_info *out)

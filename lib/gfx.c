@@ -13,8 +13,14 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#include <signal.h>
+#include <errno.h>
+#include <kiwi/shm.h>
+#include <kiwi/wm.h>
+#include <kiwi/gpu.h>
 
-static int fb_fd = -1, in_fd = -1;
+static int fb_fd = -1, in_fd = -1, gpu_fd = -1;
 static struct kiwi_fb_info info;
 static uint32_t *front;
 static gfx_surface screen;
@@ -22,6 +28,141 @@ static uint8_t font[4096];
 static int font_loaded;
 static int cur_x, cur_y, cur_visible = 1;
 static int in_timeout = 1 << 30;
+static int mouse_x, mouse_y;                    /* tracked for gfx_mouse() */
+
+/* windowed mode: a client of the desktop's window registry */
+static struct wm_registry *wm_reg;
+static struct wm_client *wm_win;
+static int wm_reg_fd = -1, wm_win_fd = -1, wm_slot = -1;
+static size_t wm_win_size;
+static uint32_t wm_alive_check;
+
+static void *shm_map(const char *name, uint32_t size, int create, int *fd_out, size_t *size_out)
+{
+    int fd = open("/dev/shm", O_RDWR);
+    if (fd < 0)
+        return 0;
+    struct kiwi_shm_open o;
+    memset(&o, 0, sizeof o);
+    strlcpy(o.name, name, sizeof o.name);
+    o.size = size;
+    o.flags = create ? SHM_CREATE : 0;
+    int got = ioctl(fd, SHM_OPEN, &o);
+    if (got <= 0) {
+        close(fd);
+        return 0;
+    }
+    void *p = mmap(0, (size_t)got, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) {
+        close(fd);
+        return 0;
+    }
+    *fd_out = fd;
+    if (size_out)
+        *size_out = (size_t)got;
+    return p;
+}
+
+static void wm_disconnect(void)
+{
+    if (wm_reg && wm_slot >= 0) {
+        wm_reg->slot[wm_slot].state = WM_SLOT_GONE;
+        wm_reg->generation++;
+    }
+    if (wm_win) munmap(wm_win, wm_win_size);
+    if (wm_reg) munmap(wm_reg, sizeof *wm_reg);
+    if (wm_win_fd >= 0) close(wm_win_fd);
+    if (wm_reg_fd >= 0) close(wm_reg_fd);
+    wm_win = 0;
+    wm_reg = 0;
+    wm_win_fd = wm_reg_fd = wm_slot = -1;
+}
+
+/* join the desktop as a window if it is running */
+static int wm_connect(int width, int height)
+{
+    wm_reg = shm_map(WM_REGISTRY, 0, 0, &wm_reg_fd, 0);
+    if (!wm_reg)
+        return -1;
+    if (wm_reg->magic != WM_MAGIC || kill(wm_reg->server_pid, 0) < 0)
+        goto fail;
+    char name[32];
+    snprintf(name, sizeof name, "kiwi.win.%d", getpid());
+    wm_win = shm_map(name, WM_CLIENT_PIXELS_OFF + (uint32_t)width * (uint32_t)height * 4, 1,
+                     &wm_win_fd, &wm_win_size);
+    if (!wm_win)
+        goto fail;
+    memset(wm_win, 0, sizeof *wm_win);
+    wm_win->w = (uint32_t)width;
+    wm_win->h = (uint32_t)height;
+    wm_win->pixels_off = WM_CLIENT_PIXELS_OFF;
+    strlcpy(wm_win->title, program_invocation_short_name, sizeof wm_win->title);
+    wm_win->magic = WM_CLIENT_MAGIC;
+    for (int i = 0; i < WM_MAX_CLIENTS; i++) {
+        uint32_t expect = WM_SLOT_FREE;
+        if (__atomic_compare_exchange_n(&wm_reg->slot[i].state, &expect, WM_SLOT_CLAIMED, 0,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            wm_reg->slot[i].pid = getpid();
+            strlcpy(wm_reg->slot[i].seg, name, sizeof wm_reg->slot[i].seg);
+            wm_reg->slot[i].state = WM_SLOT_LIVE;
+            wm_reg->generation++;
+            wm_slot = i;
+            return 0;
+        }
+    }
+fail:
+    wm_disconnect();
+    return -1;
+}
+
+int gfx_open_window(const char *title, int w, int h)
+{
+    if (front || wm_win)
+        return wm_win ? 0 : -1;
+    if (wm_connect(w, h) < 0)
+        return -1;
+    uint32_t *back = mmap(0, (size_t)w * (size_t)h * 4, PROT_READ | PROT_WRITE,
+                          MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (back == MAP_FAILED) {
+        wm_disconnect();
+        return -1;
+    }
+    screen.w = w;
+    screen.h = h;
+    screen.stride = w;
+    screen.px = back;
+    gfx_noclip(&screen);
+    gfx_font();
+    if (gpu_fd < 0) gpu_fd = open("/dev/gpu0", O_RDWR);
+    mouse_x = w / 2;
+    mouse_y = h / 2;
+    if (title)
+        gfx_set_title(title);
+    return 0;
+}
+
+int gfx_windowed(void)
+{
+    return wm_win != 0;
+}
+
+void gfx_set_title(const char *title)
+{
+    if (wm_win) {
+        strlcpy(wm_win->title, title, sizeof wm_win->title);
+        wm_win->frame++;
+    }
+}
+
+void gfx_mouse(int *x, int *y)
+{
+    if (wm_win) {
+        mouse_x = wm_win->mouse_x;
+        mouse_y = wm_win->mouse_y;
+    }
+    *x = mouse_x;
+    *y = mouse_y;
+}
 
 #define CUR_W 12
 #define CUR_H 19
@@ -46,6 +187,18 @@ static const char *const cursor_art =
     ".......XWWX."
     ".......XXX..";
 
+int gfx_gpu_info(struct kiwi_gpu_info *out)
+{
+    if (gpu_fd < 0 || !out) return -1;
+    return ioctl(gpu_fd, GPU_GET_INFO, out);
+}
+
+int gfx_gpu_stats(struct kiwi_gpu_stats *out)
+{
+    if (gpu_fd < 0 || !out) return -1;
+    return ioctl(gpu_fd, GPU_GET_STATS, out);
+}
+
 const uint8_t *gfx_font(void)
 {
     if (!font_loaded) {
@@ -62,7 +215,9 @@ gfx_surface *gfx_screen(void)
 
 int gfx_open(int width, int height)
 {
-    if (front)
+    if (front || wm_win)
+        return 0;
+    if (getenv("GFX_FULLSCREEN") == 0 && gfx_open_window(0, width, height) == 0)
         return 0;
     fb_fd = open("/dev/fb0", O_RDWR);
     if (fb_fd < 0)
@@ -82,9 +237,10 @@ int gfx_open(int width, int height)
     screen.px = back;
     gfx_noclip(&screen);
     in_fd = open("/dev/input", O_RDONLY);
+    if (gpu_fd < 0) gpu_fd = open("/dev/gpu0", O_RDWR);
     gfx_font();
-    cur_x = screen.w / 2;
-    cur_y = screen.h / 2;
+    cur_x = mouse_x = screen.w / 2;
+    cur_y = mouse_y = screen.h / 2;
     return 0;
 fail:
     ioctl(fb_fd, FB_TEXT_MODE, 0);
@@ -96,6 +252,14 @@ fail:
 
 void gfx_close(void)
 {
+    if (wm_win) {
+        munmap(screen.px, (size_t)screen.w * (size_t)screen.h * 4);
+        screen.px = 0;
+        wm_disconnect();
+        if (gpu_fd >= 0) close(gpu_fd);
+        gpu_fd = -1;
+        return;
+    }
     if (fb_fd < 0)
         return;
     ioctl(fb_fd, FB_TEXT_MODE, 0);
@@ -104,6 +268,8 @@ void gfx_close(void)
     close(fb_fd);
     if (in_fd >= 0)
         close(in_fd);
+    if (gpu_fd >= 0) close(gpu_fd);
+    gpu_fd = -1;
     fb_fd = in_fd = -1;
     front = 0;
     screen.px = 0;
@@ -183,6 +349,85 @@ void gfx_fill(gfx_surface *s, int x, int y, int w, int h, gfx_color c)
         for (int i = 0; i < w; i++)
             row[i] = c;
     }
+}
+
+int gfx_gpu_driver_pid(void)
+{
+    return gpu_fd < 0 ? 0 : ioctl(gpu_fd, GPU_DRIVER_PID, 0);
+}
+
+int gfx_gpu_driver_active(void)
+{
+    return gfx_gpu_driver_pid() > 0;
+}
+
+int gfx_gpu_backdrop(gfx_surface *s, gfx_color top, gfx_color bottom)
+{
+    if (!s || gpu_fd < 0) return -1;
+    struct kiwi_gpu_backdrop b = { s->px, s->w, s->h, s->stride, top, bottom };
+    return ioctl(gpu_fd, GPU_BACKDROP, &b);
+}
+
+void gfx_blend(gfx_surface *s, int x, int y, int w, int h, gfx_color c, int alpha)
+{
+    /* Modern source-over effects are offloaded to gpud; stopping GPU removes them. */
+    if (!s || !s->px || alpha <= 0 || w <= 0 || h <= 0 || !gfx_gpu_driver_active()) return;
+    if (!clip_rect(s, &x, &y, &w, &h)) return;
+    if (alpha > 255) alpha = 255;
+    if (gpu_fd < 0) return;
+    struct kiwi_gpu_fill fill; memset(&fill, 0, sizeof fill);
+    fill.px = s->px; fill.stride = (uint32_t)s->stride; fill.x = x; fill.y = y; fill.w = w; fill.h = h;
+    fill.color = c; fill.alpha = (uint32_t)alpha;
+    (void)ioctl(gpu_fd, GPU_FILL, &fill);
+}
+
+void gfx_round_blend(gfx_surface *s, int x, int y, int w, int h, gfx_color c, int alpha, int radius)
+{
+    if (!s || !s->px || w <= 0 || h <= 0 || alpha <= 0 || !gfx_gpu_driver_active()) return;
+    int cx = x, cy = y, cw = w, ch = h;
+    if (!clip_rect(s, &cx, &cy, &cw, &ch)) return;
+    if (alpha > 255) alpha = 255;
+    if (gpu_fd < 0) return;
+    struct kiwi_gpu_round_blend fill; memset(&fill, 0, sizeof fill);
+    fill.px = s->px; fill.stride = (uint32_t)s->stride; fill.x = cx; fill.y = cy; fill.w = cw; fill.h = ch;
+    fill.color = c; fill.alpha = (uint32_t)alpha; fill.radius = radius;
+    (void)ioctl(gpu_fd, GPU_ROUND_BLEND, &fill);
+}
+
+void gfx_round_frame(gfx_surface *s, int x, int y, int w, int h, gfx_color c, int radius)
+{
+    if (!s || !s->px || w <= 0 || h <= 0 || !gfx_gpu_driver_active()) return;
+    int cx = x, cy = y, cw = w, ch = h;
+    if (!clip_rect(s, &cx, &cy, &cw, &ch)) return;
+    if (gpu_fd < 0) return;
+    struct kiwi_gpu_round_frame frame; memset(&frame, 0, sizeof frame);
+    frame.px = s->px; frame.stride = (uint32_t)s->stride; frame.x = cx; frame.y = cy; frame.w = cw; frame.h = ch;
+    frame.color = c; frame.radius = radius;
+    (void)ioctl(gpu_fd, GPU_ROUND_FRAME, &frame);
+}
+
+void gfx_blur(gfx_surface *s, int x, int y, int w, int h, int radius)
+{
+    if (!s || !s->px || w <= 0 || h <= 0 || !gfx_gpu_driver_active()) return;
+    if (!clip_rect(s, &x, &y, &w, &h)) return;
+    if (radius < 1) radius = 1; if (radius > 16) radius = 16;
+    if (gpu_fd < 0) return;
+    struct kiwi_gpu_blur b; memset(&b, 0, sizeof b);
+    b.px = s->px; b.stride = (uint32_t)s->stride; b.x = x; b.y = y; b.w = w; b.h = h; b.radius = radius;
+    (void)ioctl(gpu_fd, GPU_BLUR, &b);
+}
+
+void gfx_round_blur(gfx_surface *s, int x, int y, int w, int h, int radius, int corner_radius)
+{
+    if (!s || !s->px || w <= 0 || h <= 0 || !gfx_gpu_driver_active()) return;
+    int cx = x, cy = y, cw = w, ch = h;
+    if (!clip_rect(s, &cx, &cy, &cw, &ch)) return;
+    if (radius < 1) radius = 1; if (radius > 16) radius = 16;
+    if (gpu_fd < 0) return;
+    struct kiwi_gpu_round_blur blur; memset(&blur, 0, sizeof blur);
+    blur.px = s->px; blur.stride = (uint32_t)s->stride; blur.x = cx; blur.y = cy; blur.w = cw; blur.h = ch;
+    blur.radius = radius; blur.corner_radius = corner_radius;
+    (void)ioctl(gpu_fd, GPU_ROUND_BLUR, &blur);
 }
 
 void gfx_hline(gfx_surface *s, int x, int y, int w, gfx_color c) { gfx_fill(s, x, y, w, 1, c); }
@@ -353,6 +598,17 @@ static void copy_out(int x, int y, int w, int h)
 
 void gfx_flush(int x, int y, int w, int h)
 {
+    if (wm_win) {
+        if (x < 0) { w += x; x = 0; }
+        if (y < 0) { h += y; y = 0; }
+        if (x + w > screen.w) w = screen.w - x;
+        if (y + h > screen.h) h = screen.h - y;
+        uint32_t *dst = (uint32_t *)((char *)wm_win + wm_win->pixels_off);
+        for (int j = 0; j < h; j++)
+            memcpy(dst + (y + j) * screen.w + x, screen.px + (y + j) * screen.stride + x, (size_t)w * 4);
+        wm_win->frame++;
+        return;
+    }
     copy_out(x, y, w, h);
     if (cur_x < x + w && cur_x + CUR_W > x && cur_y < y + h && cur_y + CUR_H > y)
         draw_cursor();
@@ -365,8 +621,8 @@ void gfx_flush_all(void)
 
 void gfx_cursor_move(int x, int y)
 {
-    if (x == cur_x && y == cur_y)
-        return;
+    if (wm_win || (x == cur_x && y == cur_y))
+        return;                                 /* the desktop draws the pointer */
     int ox = cur_x, oy = cur_y;
     cur_x = x;
     cur_y = y;
@@ -376,6 +632,8 @@ void gfx_cursor_move(int x, int y)
 
 void gfx_cursor_show(int visible)
 {
+    if (wm_win)
+        return;
     cur_visible = visible;
     if (visible)
         draw_cursor();
@@ -384,8 +642,35 @@ void gfx_cursor_show(int visible)
 }
 
 /* ---- input ---- */
+static int wm_poll(gfx_event *ev, int timeout_ms)
+{
+    uint32_t start = kiwi_uptime_ms();
+    for (;;) {
+        if (wm_win->ev_tail != wm_win->ev_head) {
+            *ev = wm_win->ev[wm_win->ev_tail % WM_EVQ];
+            wm_win->ev_tail++;
+            if (ev->type == EV_MOUSE) {
+                mouse_x = wm_win->mouse_x;
+                mouse_y = wm_win->mouse_y;
+            }
+            return 1;
+        }
+        uint32_t now = kiwi_uptime_ms();
+        if (now - wm_alive_check > 500) {           /* is the desktop still there? */
+            wm_alive_check = now;
+            if (kill(wm_reg->server_pid, 0) < 0 || wm_reg->slot[wm_slot].state != WM_SLOT_LIVE)
+                return -1;
+        }
+        if (timeout_ms == 0 || (timeout_ms > 0 && (int)(now - start) >= timeout_ms))
+            return 0;
+        kiwi_sleep_ms(8);
+    }
+}
+
 int gfx_poll(gfx_event *ev, int timeout_ms)
 {
+    if (wm_win)
+        return wm_poll(ev, timeout_ms);
     if (in_fd < 0)
         return -1;
     int kt = timeout_ms < 0 ? 0 : timeout_ms == 0 ? -1 : timeout_ms;
@@ -396,5 +681,13 @@ int gfx_poll(gfx_event *ev, int timeout_ms)
     ssize_t r = read(in_fd, ev, sizeof *ev);
     if (r < 0)
         return -1;
+    if (r == (ssize_t)sizeof *ev && ev->type == EV_MOUSE) {
+        mouse_x += ev->dx;
+        mouse_y += ev->dy;
+        if (mouse_x < 0) mouse_x = 0;
+        if (mouse_y < 0) mouse_y = 0;
+        if (mouse_x >= screen.w) mouse_x = screen.w - 1;
+        if (mouse_y >= screen.h) mouse_y = screen.h - 1;
+    }
     return r == (ssize_t)sizeof *ev;
 }

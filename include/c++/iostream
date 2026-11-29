@@ -1,0 +1,11 @@
+// <iostream> - Kiwi C++: cin, cout, cerr, clog on top of stdio
+#pragma once
+#include <ostream>
+#include <istream>
+
+namespace std {
+inline __kiwi_fostream cout(stdout);
+inline __kiwi_fostream cerr(stderr);
+inline __kiwi_fostream clog(stderr);
+inline __kiwi_fistream cin(stdin);
+}

@@ -1,6 +1,8 @@
 /* Minimal termios: Kiwi's console is either cooked (ICANON|ECHO) or raw. */
 #ifndef _TERMIOS_H
 #define _TERMIOS_H
+#include <sys/cdefs.h>
+__BEGIN_DECLS
 typedef unsigned int tcflag_t;
 typedef unsigned char cc_t;
 #define NCCS 8
@@ -21,4 +23,5 @@ struct termios {
 int  tcgetattr(int fd, struct termios *t);
 int  tcsetattr(int fd, int when, const struct termios *t);
 void cfmakeraw(struct termios *t);
+__END_DECLS
 #endif

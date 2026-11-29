@@ -1,0 +1,74 @@
+// <limits> - Kiwi C++: numeric_limits for the arithmetic types
+#pragma once
+#include <limits.h>
+#include <float.h>
+
+namespace std {
+enum float_round_style { round_indeterminate = -1, round_toward_zero, round_to_nearest };
+
+template <class T> struct numeric_limits {
+    static constexpr bool is_specialized = false;
+};
+
+#define __KIWI_ILIMITS(T, MIN, MAX, SIGNED, DIGITS)                          \
+template <> struct numeric_limits<T> {                                       \
+    static constexpr bool is_specialized = true;                             \
+    static constexpr bool is_signed = SIGNED;                                \
+    static constexpr bool is_integer = true;                                 \
+    static constexpr bool is_exact = true;                                   \
+    static constexpr bool has_infinity = false;                              \
+    static constexpr bool has_quiet_NaN = false;                             \
+    static constexpr bool is_bounded = true;                                 \
+    static constexpr bool is_modulo = !SIGNED;                               \
+    static constexpr int digits = DIGITS;                                    \
+    static constexpr int digits10 = DIGITS * 301 / 1000;                     \
+    static constexpr int radix = 2;                                          \
+    static constexpr T min() noexcept { return MIN; }                        \
+    static constexpr T lowest() noexcept { return MIN; }                     \
+    static constexpr T max() noexcept { return MAX; }                        \
+    static constexpr T epsilon() noexcept { return 0; }                      \
+};
+__KIWI_ILIMITS(bool, false, true, false, 1)
+__KIWI_ILIMITS(char, CHAR_MIN, CHAR_MAX, CHAR_MIN < 0, CHAR_MIN < 0 ? 7 : 8)
+__KIWI_ILIMITS(signed char, SCHAR_MIN, SCHAR_MAX, true, 7)
+__KIWI_ILIMITS(unsigned char, 0, UCHAR_MAX, false, 8)
+__KIWI_ILIMITS(short, SHRT_MIN, SHRT_MAX, true, 15)
+__KIWI_ILIMITS(unsigned short, 0, USHRT_MAX, false, 16)
+__KIWI_ILIMITS(int, INT_MIN, INT_MAX, true, 31)
+__KIWI_ILIMITS(unsigned, 0, UINT_MAX, false, 32)
+__KIWI_ILIMITS(long, LONG_MIN, LONG_MAX, true, 31)
+__KIWI_ILIMITS(unsigned long, 0, ULONG_MAX, false, 32)
+__KIWI_ILIMITS(long long, LLONG_MIN, LLONG_MAX, true, 63)
+__KIWI_ILIMITS(unsigned long long, 0, ULLONG_MAX, false, 64)
+__KIWI_ILIMITS(wchar_t, (wchar_t)0x80000000, (wchar_t)0x7fffffff, true, 31)
+__KIWI_ILIMITS(char16_t, 0, 0xffff, false, 16)
+__KIWI_ILIMITS(char32_t, 0, 0xffffffff, false, 32)
+#undef __KIWI_ILIMITS
+
+#define __KIWI_FLIMITS(T, P, DIG, MANT)                                      \
+template <> struct numeric_limits<T> {                                       \
+    static constexpr bool is_specialized = true;                             \
+    static constexpr bool is_signed = true;                                  \
+    static constexpr bool is_integer = false;                                \
+    static constexpr bool is_exact = false;                                  \
+    static constexpr bool has_infinity = true;                               \
+    static constexpr bool has_quiet_NaN = true;                              \
+    static constexpr bool is_iec559 = true;                                  \
+    static constexpr bool is_bounded = true;                                 \
+    static constexpr int digits = MANT;                                      \
+    static constexpr int digits10 = DIG;                                     \
+    static constexpr int radix = 2;                                          \
+    static constexpr float_round_style round_style = round_to_nearest;       \
+    static constexpr T min() noexcept { return P##_MIN; }                    \
+    static constexpr T max() noexcept { return P##_MAX; }                    \
+    static constexpr T lowest() noexcept { return -P##_MAX; }                \
+    static constexpr T epsilon() noexcept { return P##_EPSILON; }            \
+    static constexpr T infinity() noexcept { return __builtin_huge_vall(); } \
+    static constexpr T quiet_NaN() noexcept { return __builtin_nanl(""); }   \
+    static constexpr T denorm_min() noexcept { return P##_MIN / (T)(1ULL << 52); } \
+};
+__KIWI_FLIMITS(float, FLT, 6, 24)
+__KIWI_FLIMITS(double, DBL, 15, 53)
+__KIWI_FLIMITS(long double, LDBL, 18, 64)
+#undef __KIWI_FLIMITS
+}

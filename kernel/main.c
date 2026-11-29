@@ -5,7 +5,7 @@
 extern char kernel_start[], kernel_end[];
 char kernel_cmdline[256];
 
-static const char *cmdline_get(const char *key, char *out, size_t n)
+const char *cmdline_get(const char *key, char *out, size_t n)
 {
     size_t kl = strlen(key);
     const char *p = kernel_cmdline;
@@ -26,7 +26,7 @@ static const char *cmdline_get(const char *key, char *out, size_t n)
     return 0;
 }
 
-static uint32_t atou(const char *s)
+uint32_t cmdline_atou(const char *s)
 {
     uint32_t v = 0;
     while (*s >= '0' && *s <= '9')
@@ -40,7 +40,7 @@ void kmain(uint32_t magic, struct multiboot_info *mbi)
     console_init();
     kprintf("\033[1;32mKiwi\033[0m " KIWI_RELEASE " - a tiny Unix-like kernel with compressed memory\n");
     if (magic != MB_BOOT_MAGIC)
-        panic("not booted by a multiboot loader (magic %x)", magic);
+        kpanic(KP_BAD_BOOT, 0, "not booted by a multiboot loader (magic %x)", magic);
 
     if (mbi->flags & MB_INFO_CMDLINE)
         strlcpy(kernel_cmdline, (const char *)mbi->cmdline, sizeof kernel_cmdline);
@@ -74,6 +74,8 @@ void kmain(uint32_t magic, struct multiboot_info *mbi)
     pit_init(HZ);
     pci_init();
     fb_init();
+    gpu_init();
+    net_init();
     input_init();
     rtc_init();
     proc_init();
@@ -89,9 +91,9 @@ void kmain(uint32_t magic, struct multiboot_info *mbi)
     zram_init();
     char val[64];
     if (cmdline_get("zbudget", val, sizeof val))
-        zram_set_budget(atou(val) * 256);          /* in MB */
+        zram_set_budget(cmdline_atou(val) * 256);          /* in MB */
     if (cmdline_get("zproactive", val, sizeof val))
-        zram_proactive = atou(val);
+        zram_proactive = cmdline_atou(val);
     kprintf("zram: user page budget %d pages (%d MB), proactive idle compression %s\n",
             zram_budget, zram_budget / 256, zram_proactive ? "on" : "off");
 

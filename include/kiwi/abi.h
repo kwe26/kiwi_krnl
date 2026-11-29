@@ -55,7 +55,32 @@
 #define SYS_iopl      40
 #define SYS_kinfo     41
 #define SYS_peek      42
-#define SYS_MAX       43
+#define SYS_panic     43
+#define SYS_set_compat 44  /* KIWI_COMPAT_* */
+#define SYS_account   45
+#define SYS_thread    46  /* (entry, stack_top, arg, tls_base) -> tid */
+#define SYS_futex     47  /* (uaddr, op, val, timeout_ms) */
+#define SYS_set_tls   48  /* (base) */
+#define SYS_mprotect  49  /* (addr, len, prot) */
+#define SYS_gettid    50
+#define SYS_MAX       51
+
+/* futex operations (Linux numbering) */
+#define FUTEX_WAIT        0
+#define FUTEX_WAKE        1
+#define FUTEX_REQUEUE     3
+#define FUTEX_WAIT_BITSET 9
+#define FUTEX_WAKE_BITSET 10
+
+enum { ACCOUNT_UID, ACCOUNT_INFO, ACCOUNT_CREATE, ACCOUNT_PASSWORD, ACCOUNT_LOGIN, ACCOUNT_DROP, ACCOUNT_VERIFY };
+struct kiwi_account {
+    char name[24];
+    char verifier[80];
+};
+
+#define KIWI_COMPAT_NONE  0
+#define KIWI_COMPAT_LINUX 1   /* Linux syscall translation, requires compatd */
+#define KIWI_COMPAT_TRACE 2   /* emit live trace records on /dev/compat */
 
 /* ---- errno ---- */
 #define EPERM        1
@@ -101,6 +126,7 @@
 #define O_TRUNC      0x0200
 #define O_APPEND     0x0400
 #define O_DIRECTORY  0x10000
+#define O_NONBLOCK   0x0800
 
 #define SEEK_SET 0
 #define SEEK_CUR 1

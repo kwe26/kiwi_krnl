@@ -1,0 +1,131 @@
+// <vector> - Kiwi C++: std::vector (out-of-range at() aborts: no exceptions)
+#pragma once
+#include <new>
+#include <utility>
+#include <initializer_list>
+#include <iterator>
+#include <string.h>
+#include <stdlib.h>
+#include <__kiwi_abort>
+
+namespace std {
+template <class T> class vector {
+    T *b = nullptr;
+    size_t n = 0, cap = 0;
+
+    void grow(size_t want)
+    {
+        if (want <= cap) return;
+        size_t nc = cap ? cap * 2 : 4;
+        if (nc < want) nc = want;
+        T *nb = static_cast<T *>(::operator new(nc * sizeof(T)));
+        for (size_t i = 0; i < n; i++) {
+            new (nb + i) T(std::move(b[i]));
+            b[i].~T();
+        }
+        ::operator delete(b);
+        b = nb;
+        cap = nc;
+    }
+public:
+    using value_type = T;
+    using size_type = size_t;
+    using difference_type = ptrdiff_t;
+    using reference = T &;
+    using const_reference = const T &;
+    using pointer = T *;
+    using iterator = T *;
+    using const_iterator = const T *;
+    using reverse_iterator = std::reverse_iterator<T *>;
+    using const_reverse_iterator = std::reverse_iterator<const T *>;
+
+    vector() noexcept = default;
+    explicit vector(size_t count) { resize(count); }
+    vector(size_t count, const T &v) { assign(count, v); }
+    vector(initializer_list<T> l) { reserve(l.size()); for (auto &x : l) push_back(x); }
+    template <class It, class = decltype(*declval<It>(), ++declval<It &>())>
+    vector(It first, It last) { for (; first != last; ++first) push_back(*first); }
+    vector(const vector &o) { reserve(o.n); for (size_t i = 0; i < o.n; i++) new (b + i) T(o.b[i]); n = o.n; }
+    vector(vector &&o) noexcept : b(o.b), n(o.n), cap(o.cap) { o.b = nullptr; o.n = o.cap = 0; }
+    ~vector() { clear(); ::operator delete(b); }
+    vector &operator=(const vector &o) { if (this != &o) { vector t(o); swap(t); } return *this; }
+    vector &operator=(vector &&o) noexcept { swap(o); return *this; }
+    vector &operator=(initializer_list<T> l) { vector t(l); swap(t); return *this; }
+
+    void assign(size_t count, const T &v) { clear(); reserve(count); for (size_t i = 0; i < count; i++) new (b + i) T(v); n = count; }
+    void swap(vector &o) noexcept { std::swap(b, o.b); std::swap(n, o.n); std::swap(cap, o.cap); }
+
+    T &operator[](size_t i) { return b[i]; }
+    const T &operator[](size_t i) const { return b[i]; }
+    T &at(size_t i) { if (i >= n) __kiwi_cxx_fatal("vector::at: index out of range"); return b[i]; }
+    const T &at(size_t i) const { if (i >= n) __kiwi_cxx_fatal("vector::at: index out of range"); return b[i]; }
+    T &front() { return b[0]; }
+    const T &front() const { return b[0]; }
+    T &back() { return b[n - 1]; }
+    const T &back() const { return b[n - 1]; }
+    T *data() noexcept { return b; }
+    const T *data() const noexcept { return b; }
+
+    T *begin() noexcept { return b; }
+    T *end() noexcept { return b + n; }
+    const T *begin() const noexcept { return b; }
+    const T *end() const noexcept { return b + n; }
+    const T *cbegin() const noexcept { return b; }
+    const T *cend() const noexcept { return b + n; }
+    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+
+    bool empty() const noexcept { return n == 0; }
+    size_t size() const noexcept { return n; }
+    size_t capacity() const noexcept { return cap; }
+    size_t max_size() const noexcept { return 0x7fffffff / sizeof(T); }
+    void reserve(size_t c) { grow(c); }
+    void shrink_to_fit() {}
+
+    void clear() noexcept { for (size_t i = 0; i < n; i++) b[i].~T(); n = 0; }
+    void push_back(const T &v) { if (n == cap) { T t(v); grow(n + 1); new (b + n++) T(std::move(t)); } else new (b + n++) T(v); }
+    void push_back(T &&v) { if (n == cap) { T t(std::move(v)); grow(n + 1); new (b + n++) T(std::move(t)); } else new (b + n++) T(std::move(v)); }
+    template <class... A> T &emplace_back(A &&...a) { grow(n + 1); new (b + n) T(std::forward<A>(a)...); return b[n++]; }
+    void pop_back() { b[--n].~T(); }
+    void resize(size_t c) { if (c < n) { while (n > c) pop_back(); } else { grow(c); while (n < c) new (b + n++) T(); } }
+    void resize(size_t c, const T &v) { if (c < n) { while (n > c) pop_back(); } else { grow(c); while (n < c) new (b + n++) T(v); } }
+
+    T *insert(const T *pos, const T &v) { return emplace(pos, v); }
+    T *insert(const T *pos, T &&v) { return emplace(pos, std::move(v)); }
+    template <class... A> T *emplace(const T *pos, A &&...a)
+    {
+        size_t i = pos - b;
+        T t(std::forward<A>(a)...);
+        grow(n + 1);
+        if (i == n) { new (b + n++) T(std::move(t)); return b + i; }
+        new (b + n) T(std::move(b[n - 1]));
+        for (size_t k = n - 1; k > i; k--) b[k] = std::move(b[k - 1]);
+        b[i] = std::move(t);
+        n++;
+        return b + i;
+    }
+    T *erase(const T *pos) { return erase(pos, pos + 1); }
+    T *erase(const T *first, const T *last)
+    {
+        size_t i = first - b, k = last - first;
+        for (size_t j = i; j + k < n; j++) b[j] = std::move(b[j + k]);
+        for (size_t j = 0; j < k; j++) pop_back();
+        return b + i;
+    }
+};
+template <class T> bool operator==(const vector<T> &a, const vector<T> &b)
+{
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); i++) if (!(a[i] == b[i])) return false;
+    return true;
+}
+template <class T> bool operator!=(const vector<T> &a, const vector<T> &b) { return !(a == b); }
+template <class T> bool operator<(const vector<T> &a, const vector<T> &b)
+{
+    for (size_t i = 0; i < a.size() && i < b.size(); i++) {
+        if (a[i] < b[i]) return true;
+        if (b[i] < a[i]) return false;
+    }
+    return a.size() < b.size();
+}
+}

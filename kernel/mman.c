@@ -6,16 +6,16 @@
  */
 #include "kernel.h"
 
-void vma_reset(struct proc *p)
+void vma_reset(struct vmspace *vm)
 {
-    p->nvma = 0;
-    p->mmap_next = MMAP_BASE;
+    vm->nvma = 0;
+    vm->mmap_next = MMAP_BASE;
 }
 
-int vma_anon(struct proc *p, uint32_t addr)
+int vma_anon(struct vmspace *vm, uint32_t addr)
 {
-    for (uint32_t i = 0; i < p->nvma; i++)
-        if (p->vma[i].type == VMA_ANON && addr >= p->vma[i].start && addr < p->vma[i].end)
+    for (uint32_t i = 0; i < vm->nvma; i++)
+        if (vm->vma[i].type == VMA_ANON && addr >= vm->vma[i].start && addr < vm->vma[i].end)
             return 1;
     return 0;
 }
@@ -23,50 +23,54 @@ int vma_anon(struct proc *p, uint32_t addr)
 int sys_mmap(const struct kiwi_mmap *u)
 {
     struct kiwi_mmap m;
-    struct proc *p = current;
+    struct vmspace *vm = current->vm;
+    if (!vm)
+        return -ENOMEM;
     if (copy_from_user(&m, u, sizeof m) < 0)
         return -EFAULT;
     uint32_t len = ALIGN_UP(m.len, PAGE_SIZE);
-    if (!len || p->nvma >= 8 || len > MMAP_END - p->mmap_next)
+    if (!len || vm->nvma >= sizeof vm->vma / sizeof vm->vma[0] || len > MMAP_END - vm->mmap_next)
         return -ENOMEM;
-    uint32_t addr = p->mmap_next;
+    uint32_t addr = vm->mmap_next;
 
     if (m.flags & MAP_ANON) {
-        p->vma[p->nvma++] = (struct kiwi_vma){ addr, addr + len, VMA_ANON };
+        vm->vma[vm->nvma++] = (struct kiwi_vma){ addr, addr + len, VMA_ANON };
     } else {
-        if (m.fd < 0 || m.fd >= NFD || !p->fds[m.fd])
+        if (m.fd < 0 || m.fd >= NFD || !vm->fds[m.fd])
             return -EBADF;
-        struct file *f = p->fds[m.fd];
+        struct file *f = vm->fds[m.fd];
         const struct devops *d = f->type == F_DEV ? dev_ops(f->dev) : 0;
         if (!d || !d->mmap)
             return -ENODEV;
         for (uint32_t o = 0; o < len; o += PAGE_SIZE) {
             uint32_t phys = d->mmap(f, m.off + o);
-            uint32_t *pte = phys ? vmm_pte(p->pd, addr + o, 1) : 0;
+            uint32_t *pte = phys ? vmm_pte(vm->pd, addr + o, 1) : 0;
             if (!pte) {
-                vmm_unmap_range(p, p->pd, addr, addr + o);
+                vmm_unmap_range(vm, vm->pd, addr, addr + o);
                 return phys ? -ENOMEM : -EINVAL;
             }
             *pte = (phys & PAGE_MASK) | PTE_P | PTE_U | PTE_PHYS |
                    ((m.prot & PROT_WRITE) ? PTE_W : 0);
         }
-        p->vma[p->nvma++] = (struct kiwi_vma){ addr, addr + len, VMA_PHYS };
+        vm->vma[vm->nvma++] = (struct kiwi_vma){ addr, addr + len, VMA_PHYS };
     }
-    p->mmap_next = addr + len + PAGE_SIZE;      /* guard page */
+    vm->mmap_next = addr + len + PAGE_SIZE;      /* guard page */
     return (int)addr;
 }
 
 int sys_munmap(uint32_t addr, uint32_t len)
 {
-    struct proc *p = current;
+    struct vmspace *vm = current->vm;
+    if (!vm)
+        return -EINVAL;
     len = ALIGN_UP(len, PAGE_SIZE);
-    for (uint32_t i = 0; i < p->nvma; i++) {
-        struct kiwi_vma *v = &p->vma[i];
+    for (uint32_t i = 0; i < vm->nvma; i++) {
+        struct kiwi_vma *v = &vm->vma[i];
         if (addr >= v->start && addr < v->end) {
             uint32_t end = addr + len > v->end ? v->end : addr + len;
-            vmm_unmap_range(p, p->pd, addr & PAGE_MASK, end);
+            vmm_unmap_range(vm, vm->pd, addr & PAGE_MASK, end);
             if (addr <= v->start && end >= v->end)
-                p->vma[i] = p->vma[--p->nvma];
+                vm->vma[i] = vm->vma[--vm->nvma];
             return 0;
         }
     }

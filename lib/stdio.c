@@ -6,6 +6,10 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <stdint.h>
+#include <wchar.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <kiwi/kiwi.h>
 
 struct _kiwi_file {
     int fd;
@@ -16,7 +20,15 @@ struct _kiwi_file {
     char *buf;
     size_t len, pos, cap;   /* write: len used; read: pos..len */
     int reading;
+    int ungot;          /* pushed-back characters (ungetc) */
+    unsigned char ub[4];
+    struct _kiwi_file *next;    /* list of fopen'd streams, for exit() */
+    pid_t pid;          /* popen child */
+    int ownbuf;         /* buf was malloc'd by us */
 };
+
+static FILE *open_files;
+void __stdio_exit(void);
 
 static char outbuf[1024], errbuf_[1];
 static char inbuf[1024];
@@ -40,8 +52,7 @@ static int write_all(int fd, const char *p, size_t n)
 int fflush(FILE *f)
 {
     if (!f) {
-        fflush(stdout);
-        fflush(stderr);
+        __stdio_exit();
         return 0;
     }
     if (!f->reading && f->len) {
@@ -124,6 +135,8 @@ static int fill(FILE *f)
 
 int fgetc(FILE *f)
 {
+    if (f->ungot)
+        return f->ub[--f->ungot];
     if (!f->reading || f->pos >= f->len)
         if (fill(f) == EOF)
             return EOF;
@@ -163,26 +176,29 @@ char *fgets(char *s, int n, FILE *f)
     return s;
 }
 
-FILE *fopen(const char *path, const char *mode)
+static int mode_flags(const char *mode, int *rw)
 {
-    int flags = 0, rw = 0;
-    if (mode[0] == 'r') { flags = O_RDONLY; rw = 1; }
-    else if (mode[0] == 'w') { flags = O_WRONLY | O_CREAT | O_TRUNC; rw = 2; }
-    else if (mode[0] == 'a') { flags = O_WRONLY | O_CREAT | O_APPEND; rw = 2; }
-    else { errno = EINVAL; return 0; }
+    int flags;
+    if (mode[0] == 'r') { flags = O_RDONLY; *rw = 1; }
+    else if (mode[0] == 'w') { flags = O_WRONLY | O_CREAT | O_TRUNC; *rw = 2; }
+    else if (mode[0] == 'a') { flags = O_WRONLY | O_CREAT | O_APPEND; *rw = 2; }
+    else return -1;
     if (strchr(mode, '+')) {
         flags = (flags & ~O_ACCMODE) | O_RDWR;
-        rw = 3;
+        *rw = 3;
     }
-    int fd = open(path, flags);
-    if (fd < 0)
-        return 0;
+    if (strchr(mode, 'x'))
+        flags |= O_EXCL;
+    return flags;
+}
+
+static FILE *stream_new(int fd, int rw)
+{
     FILE *f = calloc(1, sizeof *f);
     char *b = malloc(BUFSIZ);
     if (!f || !b) {
         free(f);
         free(b);
-        close(fd);
         errno = ENOMEM;
         return 0;
     }
@@ -190,23 +206,72 @@ FILE *fopen(const char *path, const char *mode)
     f->flags = rw;
     f->buf = b;
     f->cap = BUFSIZ;
+    f->ownbuf = 1;
+    f->linebuf = isatty(fd);
+    f->next = open_files;
+    open_files = f;
+    return f;
+}
+
+FILE *fdopen(int fd, const char *mode)
+{
+    int rw;
+    if (mode_flags(mode, &rw) < 0) {
+        errno = EINVAL;
+        return 0;
+    }
+    return stream_new(fd, rw);
+}
+
+FILE *fopen(const char *path, const char *mode)
+{
+    int rw, flags = mode_flags(mode, &rw);
+    if (flags < 0) {
+        errno = EINVAL;
+        return 0;
+    }
+    int fd = open(path, flags);
+    if (fd < 0)
+        return 0;
+    FILE *f = stream_new(fd, rw);
+    if (!f)
+        close(fd);
     return f;
 }
 
 int fclose(FILE *f)
 {
-    fflush(f);
-    int r = close(f->fd);
+    int r = fflush(f) == EOF ? EOF : 0;
+    if (close(f->fd) < 0)
+        r = EOF;
+    for (FILE **pp = &open_files; *pp; pp = &(*pp)->next)
+        if (*pp == f) {
+            *pp = f->next;
+            break;
+        }
     if (f != stdin && f != stdout && f != stderr) {
-        free(f->buf);
+        if (f->ownbuf)
+            free(f->buf);
         free(f);
     }
     return r;
 }
 
+/* exit(): flush everything that is still open */
+void __stdio_exit(void)
+{
+    for (FILE *f = open_files; f; f = f->next)
+        fflush(f);
+    fflush(stdout);
+    fflush(stderr);
+}
+
 int fseek(FILE *f, long off, int whence)
 {
     fflush(f);
+    if (whence == SEEK_CUR)
+        off -= f->ungot;
+    f->ungot = 0;
     if (f->reading) {
         if (whence == SEEK_CUR)
             off -= (long)(f->len - f->pos);
@@ -221,7 +286,7 @@ long ftell(FILE *f)
     long p = lseek(f->fd, 0, SEEK_CUR);
     if (p < 0)
         return -1;
-    return f->reading ? p - (long)(f->len - f->pos) : p + (long)f->len;
+    return f->reading ? p - (long)(f->len - f->pos) - f->ungot : p + (long)f->len;
 }
 
 int feof(FILE *f) { return f->eof; }
@@ -416,10 +481,11 @@ static int vformat(struct sink *s, const char *fmt, va_list ap)
                     prec = prec * 10 + (*fmt++ - '0');
             }
         }
-        int lng = 0;
+        int lng = 0, half = 0;
         for (;; fmt++) {
             if (*fmt == 'l') lng++;
-            else if (*fmt == 'z' || *fmt == 't' || *fmt == 'h') ;
+            else if (*fmt == 'h') half++;
+            else if (*fmt == 'z' || *fmt == 't') ;
             else if (*fmt == 'j' || *fmt == 'q' || *fmt == 'L') lng = 2;
             else break;
         }
@@ -447,10 +513,14 @@ static int vformat(struct sink *s, const char *fmt, va_list ap)
                 alt = 1;
             } else if (*fmt == 'd' || *fmt == 'i') {
                 long long sv = lng >= 2 ? va_arg(ap, long long) : va_arg(ap, int);
+                if (half == 1) sv = (short)sv;
+                else if (half >= 2) sv = (signed char)sv;
                 if (sv < 0) { sign = '-'; v = (unsigned long long)-sv; }
                 else { v = (unsigned long long)sv; sign = plus ? '+' : space ? ' ' : 0; }
             } else {
                 v = lng >= 2 ? va_arg(ap, unsigned long long) : va_arg(ap, unsigned);
+                if (half == 1) v = (unsigned short)v;
+                else if (half >= 2) v = (unsigned char)v;
                 base = *fmt == 'o' ? 8 : *fmt == 'u' ? 10 : 16;
             }
             char r[32];
@@ -486,7 +556,10 @@ static int vformat(struct sink *s, const char *fmt, va_list ap)
             break;
         }
         case 'n':
-            *va_arg(ap, int *) = (int)s->pos;
+            if (lng >= 2) *va_arg(ap, long long *) = (long long)s->pos;
+            else if (half == 1) *va_arg(ap, short *) = (short)s->pos;
+            else if (half >= 2) *va_arg(ap, signed char *) = (signed char)s->pos;
+            else *va_arg(ap, int *) = (int)s->pos;
             continue;
         case '%':
             tmp[0] = '%';
@@ -572,4 +645,268 @@ int snprintf(char *buf, size_t n, const char *fmt, ...)
     int r = vsnprintf(buf, n, fmt, ap);
     va_end(ap);
     return r;
+}
+
+/* ---- the rest of <stdio.h> ---- */
+int ungetc(int c, FILE *f)
+{
+    if (c == EOF || f->ungot >= (int)sizeof f->ub)
+        return EOF;
+    f->ub[f->ungot++] = (unsigned char)c;
+    f->eof = 0;
+    return (unsigned char)c;
+}
+
+FILE *freopen(const char *path, const char *mode, FILE *f)
+{
+    int rw, flags = mode_flags(mode, &rw);
+    if (flags < 0 || !path) {
+        errno = EINVAL;
+        return 0;
+    }
+    fflush(f);
+    int fd = open(path, flags);
+    if (fd < 0)
+        return 0;
+    if (dup2(fd, f->fd) < 0) {
+        close(fd);
+        return 0;
+    }
+    close(fd);
+    f->flags = rw;
+    f->eof = f->err = 0;
+    f->len = f->pos = 0;
+    f->ungot = 0;
+    f->reading = rw == 1;
+    return f;
+}
+
+int setvbuf(FILE *f, char *buf, int mode, size_t size)
+{
+    fflush(f);
+    if (mode == _IONBF) {
+        f->unbuffered = 1;
+        f->linebuf = 0;
+        return 0;
+    }
+    f->unbuffered = 0;
+    f->linebuf = mode == _IOLBF;
+    if (buf && size) {
+        if (f->ownbuf)
+            free(f->buf);
+        f->buf = buf;
+        f->cap = size;
+        f->ownbuf = 0;
+    } else if (!f->cap) {
+        char *b = malloc(BUFSIZ);
+        if (!b)
+            return -1;
+        f->buf = b;
+        f->cap = BUFSIZ;
+        f->ownbuf = 1;
+    }
+    f->len = f->pos = 0;
+    return 0;
+}
+
+void setbuf(FILE *f, char *buf) { setvbuf(f, buf, buf ? _IOFBF : _IONBF, BUFSIZ); }
+void setlinebuf(FILE *f) { setvbuf(f, 0, _IOLBF, 0); }
+void clearerr(FILE *f) { f->eof = f->err = 0; }
+void rewind(FILE *f) { fseek(f, 0, SEEK_SET); clearerr(f); }
+int  fseeko(FILE *f, off_t off, int whence) { return fseek(f, off, whence); }
+off_t ftello(FILE *f) { return ftell(f); }
+int  fgetpos(FILE *f, fpos_t *pos) { long p = ftell(f); if (p < 0) return -1; *pos = p; return 0; }
+int  fsetpos(FILE *f, const fpos_t *pos) { return fseek(f, (long)*pos, SEEK_SET); }
+int  putc_unlocked(int c, FILE *f) { return fputc(c, f); }
+int  getc_unlocked(FILE *f) { return fgetc(f); }
+int  putchar_unlocked(int c) { return fputc(c, stdout); }
+int  getchar_unlocked(void) { return fgetc(stdin); }
+void flockfile(FILE *f) { (void)f; }
+void funlockfile(FILE *f) { (void)f; }
+
+ssize_t getdelim(char **line, size_t *cap, int delim, FILE *f)
+{
+    size_t n = 0;
+    if (!*line || !*cap) {
+        *cap = 128;
+        if (!(*line = realloc(*line, *cap)))
+            return -1;
+    }
+    for (;;) {
+        int c = fgetc(f);
+        if (c == EOF)
+            break;
+        if (n + 2 > *cap) {
+            char *nl = realloc(*line, *cap * 2);
+            if (!nl)
+                return -1;
+            *line = nl;
+            *cap *= 2;
+        }
+        (*line)[n++] = (char)c;
+        if (c == delim)
+            break;
+    }
+    if (!n)
+        return -1;
+    (*line)[n] = 0;
+    return (ssize_t)n;
+}
+
+ssize_t getline(char **line, size_t *cap, FILE *f) { return getdelim(line, cap, '\n', f); }
+
+int vasprintf(char **out, const char *fmt, va_list ap)
+{
+    va_list aq;
+    va_copy(aq, ap);
+    int n = vsnprintf(0, 0, fmt, aq);
+    va_end(aq);
+    if (n < 0 || !(*out = malloc((size_t)n + 1)))
+        return -1;
+    return vsnprintf(*out, (size_t)n + 1, fmt, ap);
+}
+
+int asprintf(char **out, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vasprintf(out, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
+int vdprintf(int fd, const char *fmt, va_list ap)
+{
+    char *s;
+    int n = vasprintf(&s, fmt, ap);
+    if (n < 0)
+        return -1;
+    int r = write_all(fd, s, (size_t)n) < 0 ? -1 : n;
+    free(s);
+    return r;
+}
+
+int dprintf(int fd, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vdprintf(fd, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
+char *tmpnam(char *buf)
+{
+    static char sbuf[L_tmpnam];
+    static unsigned n;
+    struct stat st;
+    if (!buf)
+        buf = sbuf;
+    do
+        snprintf(buf, L_tmpnam, "/tmp/tmp.%d.%u", getpid(), n++);
+    while (stat(buf, &st) == 0);
+    return buf;
+}
+
+/* tmpfile: unlinked when closed... Kiwi's ramfs cannot unlink open files,
+   so the name stays until the program removes it or exits via exit() */
+static char *tmpfiles[8];
+static void tmp_cleanup(void)
+{
+    for (int i = 0; i < 8; i++)
+        if (tmpfiles[i]) {
+            unlink(tmpfiles[i]);
+            free(tmpfiles[i]);
+            tmpfiles[i] = 0;
+        }
+}
+
+FILE *tmpfile(void)
+{
+    static int registered;
+    char name[L_tmpnam];
+    tmpnam(name);
+    FILE *f = fopen(name, "w+");
+    if (!f)
+        return 0;
+    for (int i = 0; i < 8; i++)
+        if (!tmpfiles[i]) {
+            tmpfiles[i] = strdup(name);
+            break;
+        }
+    if (!registered++)
+        atexit(tmp_cleanup);
+    return f;
+}
+
+/* popen/pclose: a pipe to or from "kbash -c CMD" */
+FILE *popen(const char *cmd, const char *mode)
+{
+    int reading = mode[0] == 'r';
+    if (!reading && mode[0] != 'w') {
+        errno = EINVAL;
+        return 0;
+    }
+    int p[2];
+    if (pipe(p) < 0)
+        return 0;
+    char *argv[] = { "kbash", "-c", (char *)cmd, 0 };
+    struct kiwi_spawn sp = { "/bin/kbash", argv, reading ? -1 : p[0],
+                             reading ? p[1] : -1, -1, 0 };
+    fflush(0);
+    pid_t pid = kiwi_spawn(&sp);
+    close(reading ? p[1] : p[0]);
+    if (pid < 0) {
+        close(reading ? p[0] : p[1]);
+        return 0;
+    }
+    FILE *f = stream_new(reading ? p[0] : p[1], reading ? 1 : 2);
+    if (f)
+        f->pid = pid;
+    return f;
+}
+
+int pclose(FILE *f)
+{
+    pid_t pid = f->pid;
+    fclose(f);
+    int st;
+    return waitpid(pid, &st, 0) < 0 ? -1 : st;
+}
+
+/* ---- wide character streams (UTF-8 on the wire) ---- */
+wint_t fgetwc(FILE *f)
+{
+    char b[4];
+    int c = fgetc(f);
+    if (c == EOF)
+        return WEOF;
+    b[0] = (char)c;
+    int need = c < 0x80 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
+    for (int i = 1; i <= need; i++) {
+        if ((c = fgetc(f)) == EOF)
+            return WEOF;
+        b[i] = (char)c;
+    }
+    wchar_t wc;
+    return mbrtowc(&wc, b, (size_t)need + 1, 0) > 4 ? WEOF : (wint_t)wc;
+}
+
+wint_t fputwc(wchar_t c, FILE *f)
+{
+    char b[4];
+    size_t n = wcrtomb(b, c, 0);
+    if (n > 4 || fwrite(b, 1, n, f) != n)
+        return WEOF;
+    return (wint_t)c;
+}
+
+wint_t getwchar(void) { return fgetwc(stdin); }
+wint_t putwchar(wchar_t c) { return fputwc(c, stdout); }
+int fputws(const wchar_t *s, FILE *f)
+{
+    for (; *s; s++)
+        if (fputwc(*s, f) == WEOF)
+            return -1;
+    return 0;
 }

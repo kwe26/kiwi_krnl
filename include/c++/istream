@@ -1,0 +1,78 @@
+// <istream> - Kiwi C++: input streams over a FILE* or a std::string
+#pragma once
+#include <ostream>
+#include <ctype.h>
+#include <stdlib.h>
+
+namespace std {
+class istream : public ios_base {
+protected:
+    virtual int get_raw() = 0;          /* next byte or EOF */
+    virtual void unget_raw(int c) = 0;
+    int skip_ws() { int c; while ((c = get_raw()) != EOF && isspace(c)) ; return c; }
+    bool token(string &out)
+    {
+        out.clear();
+        int c = skip_ws();
+        if (c == EOF) { eof_ = fail_ = true; return false; }
+        for (; c != EOF && !isspace(c); c = get_raw()) out.push_back((char)c);
+        if (c == EOF) eof_ = true; else unget_raw(c);
+        return true;
+    }
+    template <class T> istream &number(T &v, bool flt)
+    {
+        string t;
+        if (!token(t)) return *this;
+        char *e;
+        if (flt) v = (T)strtod(t.c_str(), &e);
+        else v = (T)strtoll(t.c_str(), &e, (flags_ & basefield) == hex ? 16 : (flags_ & basefield) == oct ? 8 : 10);
+        if (*e || e == t.c_str()) fail_ = true;
+        return *this;
+    }
+public:
+    virtual ~istream() = default;
+    int get() { int c = get_raw(); if (c == EOF) eof_ = fail_ = true; return c; }
+    istream &get(char &c) { int x = get(); if (x != EOF) c = (char)x; return *this; }
+    int peek() { int c = get_raw(); if (c != EOF) unget_raw(c); return c; }
+    istream &unget() { return *this; }
+    istream &ignore(size_t n = 1, int delim = EOF)
+    { for (size_t i = 0; i < n; i++) { int c = get_raw(); if (c == EOF || c == delim) break; } return *this; }
+    istream &operator>>(string &s) { token(s); return *this; }
+    istream &operator>>(char &c) { int x = skip_ws(); if (x == EOF) eof_ = fail_ = true; else c = (char)x; return *this; }
+    istream &operator>>(short &v) { return number(v, false); }
+    istream &operator>>(unsigned short &v) { return number(v, false); }
+    istream &operator>>(int &v) { return number(v, false); }
+    istream &operator>>(unsigned &v) { return number(v, false); }
+    istream &operator>>(long &v) { return number(v, false); }
+    istream &operator>>(unsigned long &v) { return number(v, false); }
+    istream &operator>>(long long &v) { return number(v, false); }
+    istream &operator>>(unsigned long long &v) { return number(v, false); }
+    istream &operator>>(double &v) { return number(v, true); }
+    istream &operator>>(float &v) { return number(v, true); }
+    istream &operator>>(bool &v) { int x = 0; number(x, false); v = x != 0; return *this; }
+    istream &operator>>(ios_base &(*manip)(ios_base &)) { manip(*this); return *this; }
+    friend istream &getline(istream &in, string &s, char delim);
+};
+
+inline istream &getline(istream &in, string &s, char delim)
+{
+    s.clear();
+    int c = in.get_raw();
+    if (c == EOF) { in.eof_ = in.fail_ = true; return in; }
+    for (; c != EOF && c != delim; c = in.get_raw()) s.push_back((char)c);
+    if (c == EOF) in.eof_ = true;
+    return in;
+}
+inline istream &getline(istream &in, string &s) { return getline(in, s, '\n'); }
+
+class __kiwi_fistream : public istream {
+    FILE *f;
+    bool own;
+protected:
+    int get_raw() override { return f ? fgetc(f) : EOF; }
+    void unget_raw(int c) override { if (f) ungetc(c, f); }
+public:
+    explicit __kiwi_fistream(FILE *file, bool owned = false) : f(file), own(owned) { if (!f) fail_ = true; }
+    ~__kiwi_fistream() override { if (own && f) fclose(f); }
+};
+}

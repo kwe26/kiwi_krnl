@@ -1,0 +1,4 @@
+// internal: what the containers do instead of throwing (Kiwi C++ is built
+// with -fno-exceptions): print the reason and abort.
+#pragma once
+extern "C" void __kiwi_cxx_fatal(const char *what) __attribute__((__noreturn__));

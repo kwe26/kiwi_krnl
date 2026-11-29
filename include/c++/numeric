@@ -1,0 +1,12 @@
+// <numeric> - Kiwi C++
+#pragma once
+#include <utility>
+
+namespace std {
+template <class It, class T> constexpr T accumulate(It a, It b, T init) { for (; a != b; ++a) init = std::move(init) + *a; return init; }
+template <class It, class T, class Op> constexpr T accumulate(It a, It b, T init, Op op) { for (; a != b; ++a) init = op(std::move(init), *a); return init; }
+template <class It, class T> constexpr void iota(It a, It b, T v) { for (; a != b; ++a, ++v) *a = v; }
+template <class A, class B, class T> constexpr T inner_product(A a, A ae, B b, T init) { for (; a != ae; ++a, ++b) init = init + *a * *b; return init; }
+template <class T> constexpr T gcd(T a, T b) { while (b) { T t = a % b; a = b; b = t; } return a < 0 ? -a : a; }
+template <class T> constexpr T lcm(T a, T b) { return a && b ? a / gcd(a, b) * b : 0; }
+}

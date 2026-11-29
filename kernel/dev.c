@@ -120,10 +120,22 @@ static const struct devops devs[NDEV] = {
     [DEV_INPUT] = { "input", input_open, input_close, input_dev_read, 0, input_ioctl, 0 },
     [DEV_TTY]   = { "tty", 0, 0, tty_dev_read, tty_dev_write, tty_dev_ioctl, 0 },
 };
+extern const struct devops shm_devops;
+extern const struct devops gpu_devops;
+extern const struct devops net_devops;
+extern const struct devops compat_devops;
 
 const struct devops *dev_ops(int devno)
 {
-    return devno >= 0 && devno < NDEV ? &devs[devno] : 0;
+    if (devno == DEV_SHM)
+        return &shm_devops;
+    if (devno == DEV_GPU)
+        return &gpu_devops;
+    if (devno == DEV_NET)
+        return &net_devops;
+    if (devno == DEV_COMPAT)
+        return &compat_devops;
+    return devno >= 0 && devno < NDEV && devs[devno].name ? &devs[devno] : 0;
 }
 
 void dev_init(void)
@@ -132,7 +144,7 @@ void dev_init(void)
     ramfs_create("/dev", "/", 1, &err);
     char path[32];
     for (int i = 0; i < NDEV; i++) {
-        ksnprintf(path, sizeof path, "/dev/%s", devs[i].name);
+        ksnprintf(path, sizeof path, "/dev/%s", dev_ops(i)->name);
         ramfs_mknod(path, i);
     }
 }

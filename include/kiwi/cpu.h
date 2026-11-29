@@ -1,8 +1,10 @@
 /* Kiwi: unprivileged CPU helpers for user programs. */
 #ifndef _KIWI_CPU_H
 #define _KIWI_CPU_H
+#include <sys/cdefs.h>
 #include <stdint.h>
 #include <cpuid.h>
+__BEGIN_DECLS
 static inline uint64_t rdtsc(void)
 {
     uint32_t lo, hi;
@@ -30,4 +32,5 @@ static inline void cpu_brand(char out[49])
         __cpuid_count(0x80000002u + i, 0, &w[i * 4], &w[i * 4 + 1], &w[i * 4 + 2], &w[i * 4 + 3]);
     out[48] = 0;
 }
+__END_DECLS
 #endif

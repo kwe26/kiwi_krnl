@@ -26,3 +26,10 @@ longjmp:
     mov 12(%edx), %ebp
     mov 16(%edx), %esp
     jmp *20(%edx)
+
+/* aliases: Kiwi has no signal masks to save */
+    .global _setjmp, sigsetjmp, _longjmp, siglongjmp
+    .set _setjmp, setjmp
+    .set sigsetjmp, setjmp
+    .set _longjmp, longjmp
+    .set siglongjmp, longjmp

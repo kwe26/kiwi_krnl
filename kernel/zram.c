@@ -37,7 +37,7 @@ struct zslot {
 struct uframe {
     uint32_t pd;
     uint32_t va;
-    int16_t  owner;         /* proc index */
+    struct vmspace *vm;     /* address space the frame belongs to */
     uint8_t  age;
     uint8_t  used;
 };
@@ -62,7 +62,7 @@ void zram_init(void)
 {
     ft = kzalloc(pmm_max_frame * sizeof *ft);
     if (!ft)
-        panic("zram: no memory for frame table");
+        kpanic(KP_NO_MEMORY, 0, "zram: no memory for frame table");
     for (int i = 0; i < NBUCKET; i++)
         buckets[i] = -1;
     nslots = 1024;
@@ -184,7 +184,7 @@ static void zram_load(uint32_t s, uint8_t *dst)
         memcpy(dst, z->data, PAGE_SIZE);
     } else if (lz_unpack(z->data, z->len, dst, PAGE_SIZE, ztmp2, sizeof ztmp2,
                          z->type == Z_LZH ? PACK_LZH : PACK_LZ) != PAGE_SIZE) {
-        panic("zram: corrupt slot %d", s);
+        kpanic(KP_ZRAM_CORRUPTION, 0, "zram: corrupt slot %d", s);
     }
 }
 
@@ -198,7 +198,7 @@ void zram_slot_free(uint32_t s)
 {
     struct zslot *z = &slots[s];
     if (s == 0 || s >= nslots || z->type == Z_FREE)
-        panic("zram: bad slot free %d", s);
+        kpanic(KP_ZRAM_CORRUPTION, 0, "zram: bad slot free %d", s);
     count(z->type, -1);
     if (--z->refs)
         return;
@@ -224,16 +224,15 @@ static int page_out(uint32_t f, int heavy)
     uint32_t pa = f * PAGE_SIZE;
     uint32_t *pte = vmm_pte(u->pd, u->va, 0);
     if (!pte || !(*pte & PTE_P) || (*pte & PAGE_MASK) != pa)
-        panic("zram: stale reverse map for frame %x", pa);
+        kpanic(KP_ZRAM_CORRUPTION, 0, "zram: stale reverse map for frame %x", pa);
     uint32_t s = zram_store((const uint8_t *)pa, heavy);
     if (!s)
         return -1;
     *pte = (s << 12) | PTE_Z | (*pte & (PTE_U | PTE_W));
     if (u->pd == read_cr3())
         invlpg(u->va);
-    struct proc *p = &procs[u->owner];
-    p->resident--;
-    p->compressed++;
+    u->vm->resident--;
+    u->vm->compressed++;
     u->used = 0;
     user_resident--;
     zs.outs++;
@@ -273,7 +272,7 @@ uint32_t kframe_alloc(void)
     return pa;
 }
 
-uint32_t uframe_alloc(struct proc *owner, uint32_t pd, uint32_t va)
+uint32_t uframe_alloc(struct vmspace *vm, uint32_t pd, uint32_t va)
 {
     while (user_resident >= zram_budget)
         if (evict_one() < 0)
@@ -286,10 +285,10 @@ uint32_t uframe_alloc(struct proc *owner, uint32_t pd, uint32_t va)
     struct uframe *u = &ft[pa / PAGE_SIZE];
     u->pd = pd;
     u->va = va & PAGE_MASK;
-    u->owner = (int16_t)(owner - procs);
+    u->vm = vm;
     u->age = 0;
     u->used = 1;
-    owner->resident++;
+    vm->resident++;
     user_resident++;
     return pa;
 }
@@ -298,24 +297,26 @@ void uframe_release(uint32_t pa)
 {
     struct uframe *u = &ft[pa / PAGE_SIZE];
     if (!u->used)
-        panic("zram: releasing untracked frame %x", pa);
-    procs[u->owner].resident--;
+        kpanic(KP_ZRAM_CORRUPTION, 0, "zram: releasing untracked frame %x", pa);
+    if (u->vm)
+        u->vm->resident--;
+    u->vm = 0;
     u->used = 0;
     user_resident--;
     pmm_free(pa);
 }
 
-int zram_page_in(struct proc *owner, uint32_t pd, uint32_t va, uint32_t *pte)
+int zram_page_in(struct vmspace *vm, uint32_t pd, uint32_t va, uint32_t *pte)
 {
     uint32_t s = *pte >> 12;
     uint32_t flags = *pte & (PTE_U | PTE_W);
-    uint32_t pa = uframe_alloc(owner, pd, va);
+    uint32_t pa = uframe_alloc(vm, pd, va);
     if (!pa)
         return -1;
     zram_load(s, (uint8_t *)pa);
     *pte = pa | PTE_P | PTE_A | flags;
     zram_slot_free(s);
-    owner->compressed--;
+    vm->compressed--;
     zs.ins++;
     return 0;
 }
@@ -346,7 +347,7 @@ int zram_compress_all(void)
 {
     int n = 0;
     for (uint32_t f = 0; f < pmm_max_frame; f++) {
-        if (ft[f].used && &procs[ft[f].owner] != current && page_out(f, 1) == 0)
+        if (ft[f].used && ft[f].vm != current->vm && page_out(f, 1) == 0)
             n++;
     }
     return n;

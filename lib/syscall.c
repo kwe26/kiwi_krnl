@@ -105,7 +105,14 @@ static void conv_stat(const struct kiwi_stat *k, struct stat *st)
     st->st_size = (off_t)k->size;
     st->st_csize = (off_t)k->csize;
     st->st_nlink = k->nlink;
-    st->st_mtime = k->mtime;
+    st->st_mtime = st->st_atime = st->st_ctime = k->mtime;
+    st->st_dev = 1;
+    st->st_rdev = 0;
+    st->st_uid = st->st_gid = 0;
+    if ((k->mode & 0777) == 0)      /* ramfs keeps no permission bits */
+        st->st_mode |= S_ISDIR(k->mode) ? 0755 : 0644;
+    st->st_blksize = 4096;
+    st->st_blocks = (blkcnt_t)((k->csize + 511) / 512);
 }
 
 int stat(const char *path, struct stat *st)
@@ -162,6 +169,22 @@ int      kz_ctl(int op, int arg)                   { return (int)sc(SYS_kzctl, o
 int      kiwi_ps(struct kiwi_procinfo *b, int max) { return (int)sc(SYS_ps, (long)b, max, 0); }
 pid_t    kiwi_spawn(const struct kiwi_spawn *sp)   { return (pid_t)sc(SYS_spawn, (long)sp, 0, 0); }
 int      kiwi_poweroff(void)                       { return (int)sc(SYS_poweroff, 0, 0, 0); }
+int      kiwi_thread_create(uint32_t entry, uint32_t stack_top, uint32_t arg,
+                            uint32_t tls_base)
+{
+    return (int)kiwi_syscall(SYS_thread, entry, stack_top, arg, tls_base, 0);
+}
+int      kiwi_set_tls(uint32_t base)                { return (int)sc(SYS_set_tls, base, 0, 0); }
+int      kiwi_gettid(void)                          { return (int)sc(SYS_gettid, 0, 0, 0); }
+int      kiwi_futex(uint32_t *a, int op, uint32_t v, uint32_t ms)
+{
+    return (int)kiwi_syscall(SYS_futex, (long)a, op, v, ms, 0);
+}
+int      kiwi_mprotect(void *addr, size_t len, int prot)
+{
+    return (int)sc(SYS_mprotect, (long)addr, (long)len, prot);
+}
+int      kiwi_set_compat(int mode)                { return (int)sc(SYS_set_compat, mode, 0, 0); }
 uint32_t kiwi_uptime_ms(void)                      { return (uint32_t)kiwi_syscall(SYS_uptime, 0, 0, 0, 0, 0); }
 int      kiwi_sleep_ms(unsigned ms)                { return (int)sc(SYS_sleep, (long)ms, 0, 0); }
 int      tty_set_raw(int fd, int raw)              { return ioctl(fd, TTY_SETRAW, raw); }
@@ -257,6 +280,7 @@ int kinfo(int what, int arg, void *buf, size_t len)
     return (int)r;
 }
 int kiwi_peek(uint32_t phys, void *buf, size_t len) { return (int)sc(SYS_peek, (long)phys, (long)buf, (long)len); }
+int kiwi_panic(unsigned int code, const char *message) { return (int)sc(SYS_panic, (long)code, (long)message, 0); }
 
 /* ---- termios on top of the cooked/raw console ---- */
 int tcgetattr(int fd, struct termios *t)
@@ -282,3 +306,91 @@ void cfmakeraw(struct termios *t)
     t->c_lflag &= ~(tcflag_t)(ICANON | ECHO | ISIG);
     t->c_iflag &= ~(tcflag_t)(ICRNL | IXON);
 }
+
+DIR *fdopendir(int fd)
+{
+    DIR *d = malloc(sizeof *d);
+    if (!d) {
+        errno = ENOMEM;
+        return 0;
+    }
+    d->fd = fd;
+    d->idx = 0;
+    return d;
+}
+
+void rewinddir(DIR *d) { d->idx = 0; }
+long telldir(DIR *d) { return (long)d->idx; }
+void seekdir(DIR *d, long pos) { d->idx = (uint32_t)pos; }
+int  dirfd(DIR *d) { return d->fd; }
+
+int alphasort(const struct dirent **a, const struct dirent **b)
+{
+    return strcmp((*a)->d_name, (*b)->d_name);
+}
+
+int scandir(const char *path, struct dirent ***list,
+            int (*filter)(const struct dirent *),
+            int (*cmp)(const struct dirent **, const struct dirent **))
+{
+    DIR *d = opendir(path);
+    if (!d)
+        return -1;
+    struct dirent **v = 0, *e;
+    int n = 0, cap = 0;
+    while ((e = readdir(d))) {
+        if (filter && !filter(e))
+            continue;
+        if (n == cap) {
+            cap = cap ? cap * 2 : 16;
+            struct dirent **nv = realloc(v, (size_t)cap * sizeof *v);
+            if (!nv)
+                goto fail;
+            v = nv;
+        }
+        if (!(v[n] = malloc(sizeof *e)))
+            goto fail;
+        *v[n++] = *e;
+    }
+    closedir(d);
+    if (cmp && n > 1)
+        qsort(v, (size_t)n, sizeof *v, (int (*)(const void *, const void *))cmp);
+    *list = v;
+    return n;
+fail:
+    while (n)
+        free(v[--n]);
+    free(v);
+    closedir(d);
+    errno = ENOMEM;
+    return -1;
+}
+
+int mprotect(void *addr, size_t len, int prot) { (void)addr; (void)len; (void)prot; return 0; }
+int msync(void *addr, size_t len, int flags) { (void)addr; (void)len; (void)flags; return 0; }
+int madvise(void *addr, size_t len, int advice) { (void)addr; (void)len; (void)advice; return 0; }
+
+/* ---- POSIX shared memory on /dev/shm ---- */
+#include <kiwi/shm.h>
+int shm_open(const char *name, int oflag, mode_t mode)
+{
+    (void)mode;
+    while (*name == '/')
+        name++;
+    int fd = open("/dev/shm", O_RDWR);
+    if (fd < 0)
+        return -1;
+    struct kiwi_shm_open o;
+    memset(&o, 0, sizeof o);
+    strlcpy(o.name, name, sizeof o.name);
+    o.flags = ((oflag & O_CREAT) ? SHM_CREATE : 0) | ((oflag & O_EXCL) ? SHM_EXCL : 0);
+    if (ioctl(fd, SHM_OPEN, (long)&o) < 0) {
+        int e = errno;
+        close(fd);
+        errno = e;
+        return -1;
+    }
+    return fd;
+}
+
+int shm_unlink(const char *name) { (void)name; return 0; }

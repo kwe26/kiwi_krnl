@@ -24,6 +24,9 @@ JSModuleDef *kjs_module_gfx(JSContext *ctx, const char *name)
 #include <gfx/gfx.h>
 #include <gfx/ui.h>
 
+/* window-server functions for the desktop live in gfxwm.c */
+extern const JSCFunctionListEntry gfxwm_funcs[];
+extern const int gfxwm_count;
 #define S gfx_screen()
 
 static int I(JSContext *ctx, int argc, JSValueConst *argv, int i, int def)
@@ -94,6 +97,16 @@ static JSValue g_pixel(JSContext *ctx, JSValueConst this, int argc, JSValueConst
     return JS_UNDEFINED;
 }
 
+static JSValue g_gpuDriverPid(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    return JS_NewInt32(ctx, gfx_gpu_driver_pid());
+}
+
+static JSValue g_gpuBackdrop(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    return JS_NewBool(ctx, gfx_gpu_backdrop(S, A(0), A(1)) == 0);
+}
+
 static JSValue g_gradient(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 {
     gfx_gradient(S, A(0), A(1), A(2), A(3), (gfx_color)A(4), (gfx_color)A(5));
@@ -117,6 +130,74 @@ static JSValue g_textWidth(JSContext *ctx, JSValueConst this, int argc, JSValueC
     int w = 0;
     WITH_STR(0, s, w = gfx_text_width(s));
     return JS_NewInt32(ctx, w);
+}
+
+static JSValue g_blend(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    gfx_blend(S, A(0), A(1), A(2), A(3), (gfx_color)A(4), A(5));
+    return JS_UNDEFINED;
+}
+
+static JSValue g_roundBlend(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    gfx_round_blend(S, A(0), A(1), A(2), A(3), (gfx_color)A(4), A(5), A(6));
+    return JS_UNDEFINED;
+}
+
+static JSValue g_roundFrame(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    gfx_round_frame(S, A(0), A(1), A(2), A(3), (gfx_color)A(4), A(5));
+    return JS_UNDEFINED;
+}
+
+static JSValue g_blur(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    gfx_blur(S, A(0), A(1), A(2), A(3), A(4));
+    return JS_UNDEFINED;
+}
+
+static JSValue g_roundBlur(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    gfx_round_blur(S, A(0), A(1), A(2), A(3), A(4), A(5));
+    return JS_UNDEFINED;
+}
+
+static JSValue g_gpuDriverActive(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    return JS_NewBool(ctx, gfx_gpu_driver_active());
+}
+
+static JSValue g_gpuInfo(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    struct kiwi_gpu_info info;
+    memset(&info, 0, sizeof info);
+    if (gfx_gpu_info(&info) < 0) return JS_NULL;
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "version", JS_NewUint32(ctx, info.version));
+    JS_SetPropertyStr(ctx, o, "vendorId", JS_NewUint32(ctx, info.vendor_id));
+    JS_SetPropertyStr(ctx, o, "deviceId", JS_NewUint32(ctx, info.device_id));
+    JS_SetPropertyStr(ctx, o, "hardwareAccel", JS_NewBool(ctx, info.hardware_accel));
+    JS_SetPropertyStr(ctx, o, "backend", JS_NewUint32(ctx, info.backend));
+    JS_SetPropertyStr(ctx, o, "vram", JS_NewUint32(ctx, info.vram));
+    JS_SetPropertyStr(ctx, o, "maxTexture", JS_NewUint32(ctx, info.max_texture));
+    JS_SetPropertyStr(ctx, o, "dwm", JS_NewBool(ctx, info.dwm));
+    JS_SetPropertyStr(ctx, o, "name", JS_NewString(ctx, info.name));
+    JS_SetPropertyStr(ctx, o, "backendName", JS_NewString(ctx, info.backend_name));
+    return o;
+}
+
+static JSValue g_gpuStats(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    struct kiwi_gpu_stats stats;
+    memset(&stats, 0, sizeof stats);
+    if (gfx_gpu_stats(&stats) < 0) return JS_NULL;
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "blurRequests", JS_NewUint32(ctx, stats.blur_requests));
+    JS_SetPropertyStr(ctx, o, "blurPixels", JS_NewUint32(ctx, stats.blur_pixels));
+    JS_SetPropertyStr(ctx, o, "fills", JS_NewUint32(ctx, stats.fills));
+    JS_SetPropertyStr(ctx, o, "flushes", JS_NewUint32(ctx, stats.flushes));
+    JS_SetPropertyStr(ctx, o, "failures", JS_NewUint32(ctx, stats.failures));
+    return o;
 }
 
 /* bitmap(x, y, w, h, art, [palette...]) */
@@ -161,6 +242,16 @@ static JSValue g_cursor(JSContext *ctx, JSValueConst this, int argc, JSValueCons
     return JS_UNDEFINED;
 }
 
+static JSValue g_mouse(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    int x = 0, y = 0;
+    gfx_mouse(&x, &y);
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "x", JS_NewInt32(ctx, x));
+    JS_SetPropertyStr(ctx, o, "y", JS_NewInt32(ctx, y));
+    return o;
+}
+
 static JSValue g_cursorVisible(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 {
     gfx_cursor_show(B(ctx, argc, argv, 0));
@@ -180,6 +271,11 @@ static JSValue g_poll(JSContext *ctx, JSValueConst this, int argc, JSValueConst 
         JS_SetPropertyStr(ctx, o, "dx", JS_NewInt32(ctx, ev.dx));
         JS_SetPropertyStr(ctx, o, "dy", JS_NewInt32(ctx, ev.dy));
         JS_SetPropertyStr(ctx, o, "buttons", JS_NewInt32(ctx, (int)ev.buttons));
+        int mx = 0, my = 0;
+        gfx_mouse(&mx, &my);
+        JS_SetPropertyStr(ctx, o, "x", JS_NewInt32(ctx, mx));
+        JS_SetPropertyStr(ctx, o, "y", JS_NewInt32(ctx, my));
+        JS_SetPropertyStr(ctx, o, "moved", JS_NewBool(ctx, ev.dx != 0 || ev.dy != 0));
     } else {
         JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "key"));
         JS_SetPropertyStr(ctx, o, "code", JS_NewInt32(ctx, ev.code));
@@ -224,7 +320,7 @@ static JSValue g_client(JSContext *ctx, JSValueConst this, int argc, JSValueCons
 
 static JSValue g_hit(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 {
-    static const char *const names[] = { "none", "title", "close", "client", "frame", "resize", "minimize" };
+    static const char *const names[] = { "none", "title", "close", "client", "frame", "resize", "minimize", "maximize" };
     return JS_NewString(ctx, names[ui_window_hit(A(0), A(1), A(2), A(3), A(4), A(5))]);
 }
 
@@ -264,14 +360,72 @@ static JSValue g_groupbox(JSContext *ctx, JSValueConst this, int argc, JSValueCo
     return JS_UNDEFINED;
 }
 
+/* ---- desktop background: rendered once at screen size, then copied ---- */
+static gfx_surface *wall;
+
+static JSValue g_wallpaper(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    gfx_surface *scr = gfx_screen();
+    if (!wall || wall->w != scr->w || wall->h != scr->h) {
+        gfx_surface_free(wall);
+        wall = gfx_surface_new(scr->w, scr->h);
+        if (!wall)
+            return JS_FALSE;
+    }
+    int ok = 0;
+    WITH_STR(0, spec, ok = gfx_wallpaper(wall, spec) == 0);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue g_wallpaperDraw(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    if (wall)
+        gfx_blit(S, A(0), A(1), wall, A(0), A(1), A(2), A(3));
+    return JS_UNDEFINED;
+}
+
+/* wallpaperPreview(spec, x, y, w, h): render a background at thumbnail size */
+static JSValue g_wallpaperPreview(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    int w = A(3), h = A(4);
+    if (w <= 0 || h <= 0)
+        return JS_UNDEFINED;
+    gfx_surface *t = gfx_surface_new(w, h);
+    if (!t)
+        return JS_UNDEFINED;
+    WITH_STR(0, spec, gfx_wallpaper(t, spec));
+    gfx_blit(S, A(1), A(2), t, 0, 0, w, h);
+    gfx_surface_free(t);
+    return JS_UNDEFINED;
+}
+
+static JSValue g_wallpaperPatterns(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    JSValue a = JS_NewArray(ctx);
+    const char *const *p = gfx_wallpaper_patterns();
+    for (uint32_t i = 0; p[i]; i++)
+        JS_SetPropertyUint32(ctx, a, i, JS_NewString(ctx, p[i]));
+    return a;
+}
+
 static const JSCFunctionListEntry gfx_funcs[] = {
     JS_CFUNC_DEF("open", 2, g_open),
     JS_CFUNC_DEF("close", 0, g_close),
     JS_CFUNC_DEF("size", 0, g_size),
     JS_CFUNC_DEF("fill", 5, g_fill),
+    JS_CFUNC_DEF("blend", 6, g_blend),
+    JS_CFUNC_DEF("roundBlend", 7, g_roundBlend),
+    JS_CFUNC_DEF("roundFrame", 6, g_roundFrame),
+    JS_CFUNC_DEF("blur", 5, g_blur),
+    JS_CFUNC_DEF("roundBlur", 6, g_roundBlur),
+    JS_CFUNC_DEF("gpuDriverActive", 0, g_gpuDriverActive),
+    JS_CFUNC_DEF("gpuInfo", 0, g_gpuInfo),
+    JS_CFUNC_DEF("gpuStats", 0, g_gpuStats),
     JS_CFUNC_DEF("frame", 5, g_frame),
     JS_CFUNC_DEF("line", 5, g_line),
     JS_CFUNC_DEF("pixel", 3, g_pixel),
+    JS_CFUNC_DEF("gpuDriverPid", 0, g_gpuDriverPid),
+    JS_CFUNC_DEF("gpuBackdrop", 2, g_gpuBackdrop),
     JS_CFUNC_DEF("gradient", 6, g_gradient),
     JS_CFUNC_DEF("dither", 6, g_dither),
     JS_CFUNC_DEF("text", 6, g_text),
@@ -280,6 +434,7 @@ static const JSCFunctionListEntry gfx_funcs[] = {
     JS_CFUNC_DEF("clip", 4, g_clip),
     JS_CFUNC_DEF("flush", 4, g_flush),
     JS_CFUNC_DEF("cursor", 2, g_cursor),
+    JS_CFUNC_DEF("mouse", 0, g_mouse),
     JS_CFUNC_DEF("cursorVisible", 1, g_cursorVisible),
     JS_CFUNC_DEF("poll", 1, g_poll),
     JS_CFUNC_DEF("bevel", 5, g_bevel),
@@ -293,6 +448,10 @@ static const JSCFunctionListEntry gfx_funcs[] = {
     JS_CFUNC_DEF("scrollbar", 7, g_scrollbar),
     JS_CFUNC_DEF("progress", 5, g_progress),
     JS_CFUNC_DEF("groupbox", 5, g_groupbox),
+    JS_CFUNC_DEF("wallpaper", 1, g_wallpaper),
+    JS_CFUNC_DEF("wallpaperDraw", 4, g_wallpaperDraw),
+    JS_CFUNC_DEF("wallpaperPatterns", 0, g_wallpaperPatterns),
+    JS_CFUNC_DEF("wallpaperPreview", 5, g_wallpaperPreview),
     JS_PROP_INT32_DEF("FONT_W", GFX_FONT_W, 0),
     JS_PROP_INT32_DEF("FONT_H", GFX_FONT_H, 0),
     JS_PROP_INT32_DEF("BOLD", GFX_BOLD, 0),
@@ -349,14 +508,18 @@ static const JSCFunctionListEntry gfx_funcs[] = {
 
 static int gfx_init(JSContext *ctx, JSModuleDef *m)
 {
-    return JS_SetModuleExportList(ctx, m, gfx_funcs, sizeof gfx_funcs / sizeof gfx_funcs[0]);
+    if (JS_SetModuleExportList(ctx, m, gfx_funcs, sizeof gfx_funcs / sizeof gfx_funcs[0]) < 0)
+        return -1;
+    return JS_SetModuleExportList(ctx, m, gfxwm_funcs, gfxwm_count);
 }
 
 JSModuleDef *kjs_module_gfx(JSContext *ctx, const char *name)
 {
     JSModuleDef *m = JS_NewCModule(ctx, name, gfx_init);
-    if (m)
+    if (m) {
         JS_AddModuleExportList(ctx, m, gfx_funcs, sizeof gfx_funcs / sizeof gfx_funcs[0]);
+        JS_AddModuleExportList(ctx, m, gfxwm_funcs, gfxwm_count);
+    }
     return m;
 }
 #endif

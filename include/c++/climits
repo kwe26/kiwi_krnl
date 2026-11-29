@@ -1,0 +1,3 @@
+// <climits> - Kiwi C++: the C header <limits.h> in namespace std
+#pragma once
+#include <limits.h>

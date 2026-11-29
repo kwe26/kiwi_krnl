@@ -1,0 +1,6 @@
+// <cstdarg> - Kiwi C++: the C header <stdarg.h> in namespace std
+#pragma once
+#include <stdarg.h>
+namespace std {
+using ::va_list;
+}

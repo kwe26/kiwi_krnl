@@ -1,0 +1,7 @@
+LIBRARY COMCTL32.dll
+EXPORTS
+InitCommonControls@0
+DefSubclassProc@16
+SetWindowSubclass@16
+CreateStatusWindowW@16
+

@@ -1,0 +1,9 @@
+LIBRARY ADVAPI32.dll
+EXPORTS
+RegOpenKeyW@12
+RegQueryValueExW@24
+RegCloseKey@4
+RegSetValueExW@24
+RegCreateKeyExW@36
+IsTextUnicode@12
+

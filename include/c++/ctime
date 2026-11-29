@@ -1,0 +1,19 @@
+// <ctime> - Kiwi C++: the C header <time.h> in namespace std
+#pragma once
+#include <time.h>
+namespace std {
+using ::clock_t;
+using ::time_t;
+using ::tm;
+using ::timespec;
+using ::clock;
+using ::time;
+using ::difftime;
+using ::mktime;
+using ::strftime;
+using ::gmtime;
+using ::localtime;
+using ::asctime;
+using ::ctime;
+using ::timespec_get;
+}

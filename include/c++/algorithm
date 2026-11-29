@@ -1,0 +1,104 @@
+// <algorithm> - Kiwi C++: the everyday algorithms
+#pragma once
+#include <utility>
+#include <iterator>
+#include <initializer_list>
+
+namespace std {
+template <class T> constexpr const T &min(const T &a, const T &b) { return b < a ? b : a; }
+template <class T> constexpr const T &max(const T &a, const T &b) { return a < b ? b : a; }
+template <class T, class C> constexpr const T &min(const T &a, const T &b, C c) { return c(b, a) ? b : a; }
+template <class T, class C> constexpr const T &max(const T &a, const T &b, C c) { return c(a, b) ? b : a; }
+template <class T> constexpr T min(initializer_list<T> l) { T m = *l.begin(); for (auto &x : l) if (x < m) m = x; return m; }
+template <class T> constexpr T max(initializer_list<T> l) { T m = *l.begin(); for (auto &x : l) if (m < x) m = x; return m; }
+template <class T> constexpr const T &clamp(const T &v, const T &lo, const T &hi) { return v < lo ? lo : hi < v ? hi : v; }
+
+template <class It, class F> constexpr F for_each(It a, It b, F f) { for (; a != b; ++a) f(*a); return f; }
+template <class It, class T> constexpr It find(It a, It b, const T &v) { for (; a != b; ++a) if (*a == v) break; return a; }
+template <class It, class P> constexpr It find_if(It a, It b, P p) { for (; a != b; ++a) if (p(*a)) break; return a; }
+template <class It, class P> constexpr It find_if_not(It a, It b, P p) { for (; a != b; ++a) if (!p(*a)) break; return a; }
+template <class It, class P> constexpr bool any_of(It a, It b, P p) { return find_if(a, b, p) != b; }
+template <class It, class P> constexpr bool all_of(It a, It b, P p) { return find_if_not(a, b, p) == b; }
+template <class It, class P> constexpr bool none_of(It a, It b, P p) { return find_if(a, b, p) == b; }
+template <class It, class T> constexpr ptrdiff_t count(It a, It b, const T &v) { ptrdiff_t n = 0; for (; a != b; ++a) n += *a == v; return n; }
+template <class It, class P> constexpr ptrdiff_t count_if(It a, It b, P p) { ptrdiff_t n = 0; for (; a != b; ++a) n += p(*a) ? 1 : 0; return n; }
+template <class A, class B> constexpr bool equal(A a, A ae, B b) { for (; a != ae; ++a, ++b) if (!(*a == *b)) return false; return true; }
+template <class I, class O> constexpr O copy(I a, I b, O out) { for (; a != b; ++a, ++out) *out = *a; return out; }
+template <class I, class O, class P> constexpr O copy_if(I a, I b, O out, P p) { for (; a != b; ++a) if (p(*a)) { *out = *a; ++out; } return out; }
+template <class I, class N, class O> constexpr O copy_n(I a, N n, O out) { for (; n > 0; --n, ++a, ++out) *out = *a; return out; }
+template <class I, class O> constexpr O move(I a, I b, O out) { for (; a != b; ++a, ++out) *out = std::move(*a); return out; }
+template <class I, class O> constexpr O move_backward(I a, I b, O out) { while (b != a) *--out = std::move(*--b); return out; }
+template <class It, class T> constexpr void fill(It a, It b, const T &v) { for (; a != b; ++a) *a = v; }
+template <class It, class N, class T> constexpr It fill_n(It a, N n, const T &v) { for (; n > 0; --n, ++a) *a = v; return a; }
+template <class I, class O, class F> constexpr O transform(I a, I b, O out, F f) { for (; a != b; ++a, ++out) *out = f(*a); return out; }
+template <class It, class G> constexpr void generate(It a, It b, G g) { for (; a != b; ++a) *a = g(); }
+template <class It> constexpr void reverse(It a, It b) { while (a != b && a != --b) { std::swap(*a, *b); ++a; } }
+template <class It, class T> constexpr It remove(It a, It b, const T &v)
+{ It o = a; for (; a != b; ++a) if (!(*a == v)) { *o = std::move(*a); ++o; } return o; }
+template <class It, class P> constexpr It remove_if(It a, It b, P p)
+{ It o = a; for (; a != b; ++a) if (!p(*a)) { *o = std::move(*a); ++o; } return o; }
+template <class It, class T> constexpr void replace(It a, It b, const T &old, const T &nv) { for (; a != b; ++a) if (*a == old) *a = nv; }
+template <class It> constexpr It unique(It a, It b)
+{
+    if (a == b) return b;
+    It o = a;
+    while (++a != b) if (!(*o == *a)) *++o = std::move(*a);
+    return ++o;
+}
+template <class It, class C> constexpr It min_element(It a, It b, C c) { It m = a; for (; a != b; ++a) if (c(*a, *m)) m = a; return m; }
+template <class It, class C> constexpr It max_element(It a, It b, C c) { It m = a; for (; a != b; ++a) if (c(*m, *a)) m = a; return m; }
+template <class It> constexpr It min_element(It a, It b) { return min_element(a, b, [](const auto &x, const auto &y) { return x < y; }); }
+template <class It> constexpr It max_element(It a, It b) { return max_element(a, b, [](const auto &x, const auto &y) { return x < y; }); }
+
+template <class It, class T, class C> constexpr It lower_bound(It a, It b, const T &v, C c)
+{
+    ptrdiff_t n = std::distance(a, b);
+    while (n > 0) { ptrdiff_t h = n / 2; It m = std::next(a, h); if (c(*m, v)) { a = ++m; n -= h + 1; } else n = h; }
+    return a;
+}
+template <class It, class T, class C> constexpr It upper_bound(It a, It b, const T &v, C c)
+{
+    ptrdiff_t n = std::distance(a, b);
+    while (n > 0) { ptrdiff_t h = n / 2; It m = std::next(a, h); if (!c(v, *m)) { a = ++m; n -= h + 1; } else n = h; }
+    return a;
+}
+template <class It, class T> constexpr It lower_bound(It a, It b, const T &v) { return lower_bound(a, b, v, [](const auto &x, const auto &y) { return x < y; }); }
+template <class It, class T> constexpr It upper_bound(It a, It b, const T &v) { return upper_bound(a, b, v, [](const auto &x, const auto &y) { return x < y; }); }
+template <class It, class T> constexpr bool binary_search(It a, It b, const T &v) { a = lower_bound(a, b, v); return a != b && !(v < *a); }
+
+/* sort: introsort-style quicksort with insertion sort for small ranges */
+template <class It, class C> constexpr void __insertion_sort(It a, It b, C c)
+{
+    if (a == b) return;
+    for (It i = a + 1; i != b; ++i) {
+        auto v = std::move(*i);
+        It j = i;
+        for (; j != a && c(v, *(j - 1)); --j) *j = std::move(*(j - 1));
+        *j = std::move(v);
+    }
+}
+template <class It, class C> constexpr void sort(It a, It b, C c)
+{
+    while (b - a > 16) {
+        /* median of three into *last, then Lomuto partition around it
+           (moves only: works for move-only types like unique_ptr) */
+        It m = a + (b - a) / 2, last = b - 1;
+        if (c(*m, *a)) std::swap(*m, *a);
+        if (c(*last, *a)) std::swap(*last, *a);
+        if (c(*m, *last)) std::swap(*m, *last);
+        It i = a;
+        for (It j = a; j != last; ++j)
+            if (c(*j, *last)) { std::swap(*i, *j); ++i; }
+        std::swap(*i, *last);
+        if (i - a < b - i) { sort(a, i, c); a = i + 1; }
+        else { sort(i + 1, b, c); b = i; }
+    }
+    __insertion_sort(a, b, c);
+}
+template <class It> constexpr void sort(It a, It b) { sort(a, b, [](const auto &x, const auto &y) { return x < y; }); }
+/* stable_sort: insertion sort (stable, fine for the sizes Kiwi programs use) */
+template <class It, class C> constexpr void stable_sort(It a, It b, C c) { __insertion_sort(a, b, c); }
+template <class It> constexpr void stable_sort(It a, It b) { stable_sort(a, b, [](const auto &x, const auto &y) { return x < y; }); }
+template <class It> constexpr bool is_sorted(It a, It b)
+{ if (a == b) return true; for (It n = a; ++n != b; a = n) if (*n < *a) return false; return true; }
+}

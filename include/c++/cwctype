@@ -1,0 +1,22 @@
+// <cwctype> - Kiwi C++: the C header <wctype.h> in namespace std
+#pragma once
+#include <wctype.h>
+namespace std {
+using ::wctype_t;
+using ::iswalnum;
+using ::iswalpha;
+using ::iswblank;
+using ::iswcntrl;
+using ::iswdigit;
+using ::iswgraph;
+using ::iswlower;
+using ::iswprint;
+using ::iswpunct;
+using ::iswspace;
+using ::iswupper;
+using ::iswxdigit;
+using ::towlower;
+using ::towupper;
+using ::wctype;
+using ::iswctype;
+}

@@ -1,0 +1,3 @@
+// <cerrno> - Kiwi C++: the C header <errno.h> in namespace std
+#pragma once
+#include <errno.h>

@@ -1,0 +1,19 @@
+// <fstream> - Kiwi C++: file streams (thin wrappers over fopen)
+#pragma once
+#include <ostream>
+#include <istream>
+
+namespace std {
+class ofstream : public __kiwi_fostream {
+public:
+    explicit ofstream(const char *path, bool append = false) : __kiwi_fostream(fopen(path, append ? "a" : "w"), true) {}
+    explicit ofstream(const string &path, bool append = false) : ofstream(path.c_str(), append) {}
+    bool is_open() const { return !fail(); }
+};
+class ifstream : public __kiwi_fistream {
+public:
+    explicit ifstream(const char *path) : __kiwi_fistream(fopen(path, "r"), true) {}
+    explicit ifstream(const string &path) : ifstream(path.c_str()) {}
+    bool is_open() const { return !fail(); }
+};
+}

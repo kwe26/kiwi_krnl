@@ -17,34 +17,37 @@ static int fill_proc(int pid, struct kiwi_procdetail *d)
     strlcpy(d->cwd, p->cwd, sizeof d->cwd);
     d->kstack = p->kstack;
     d->kesp = p->kesp;
-    d->pd = p->pd;
-    d->heap_start = p->heap_start;
-    d->brk = p->brk;
-    d->mmap_next = p->mmap_next;
-    d->resident = p->resident;
-    d->compressed = p->compressed;
+    if (p->vm) {
+        d->pd = p->vm->pd;
+        d->heap_start = p->vm->heap_start;
+        d->brk = p->vm->brk;
+        d->mmap_next = p->vm->mmap_next;
+        d->resident = p->vm->resident;
+        d->compressed = p->vm->compressed;
+        d->nvma = p->vm->nvma < 8 ? p->vm->nvma : 8;
+        memcpy(d->vma, p->vm->vma, sizeof d->vma);
+        for (int i = 0; i < NFD && i < 16; i++)
+            d->fd_type[i] = p->vm->fds[i] ? (uint8_t)p->vm->fds[i]->type : 0;
+    }
     d->ticks = p->ticks;
     d->killed = p->killed;
     d->iopl = p->iopl;
-    d->nvma = p->nvma;
-    memcpy(d->vma, p->vma, sizeof d->vma);
-    for (int i = 0; i < NFD && i < 16; i++)
-        d->fd_type[i] = p->fds[i] ? (uint8_t)p->fds[i]->type : 0;
     return 0;
 }
 
 static int pagemap(int pid, struct kiwi_pte *u, uint32_t max)
 {
     struct proc *p = proc_by_pid(pid ? pid : current->pid);
-    if (!p || !p->pd)
+    if (!p || !p->vm || !p->vm->pd)
         return -ESRCH;
+    uint32_t pd = p->vm->pd;
     uint32_t n = 0;
     for (uint32_t va = USER_BASE; va < USER_END && n < max; ) {
-        if (!(((uint32_t *)p->pd)[va >> 22] & PTE_P)) {
+        if (!(((uint32_t *)pd)[va >> 22] & PTE_P)) {
             va = (va & ~0x3FFFFFu) + 0x400000u;
             continue;
         }
-        uint32_t pte = *vmm_pte(p->pd, va, 0);
+        uint32_t pte = *vmm_pte(pd, va, 0);
         if (pte) {
             struct kiwi_pte e = { va, pte };
             if (copy_to_user(u + n, &e, sizeof e) < 0)

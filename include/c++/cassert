@@ -1,0 +1,3 @@
+// <cassert> - Kiwi C++: the C header <assert.h> in namespace std
+#pragma once
+#include <assert.h>

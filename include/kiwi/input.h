@@ -14,6 +14,7 @@
 
 #define EV_KEY    1
 #define EV_MOUSE  2
+#define EV_CLOSE  3      /* windowed program: the user clicked the close button */
 
 #define MOD_SHIFT 1
 #define MOD_CTRL  2

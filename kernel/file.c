@@ -56,9 +56,11 @@ void file_close(struct file *f)
 
 int fd_alloc(struct proc *p, struct file *f)
 {
+    if (!p->vm)
+        return -EMFILE;
     for (int i = 0; i < NFD; i++) {
-        if (!p->fds[i]) {
-            p->fds[i] = f;
+        if (!p->vm->fds[i]) {
+            p->vm->fds[i] = f;
             return i;
         }
     }
@@ -88,6 +90,8 @@ int pipe_read(struct file *f, uint8_t *buf, uint32_t n)
     while (p->r == p->w) {
         if (!p->writers)
             return 0;
+        if (f->flags & O_NONBLOCK)
+            return -EAGAIN;                 /* polling terminal reads */
         sleep_on(p);
         if (current->killed)
             return -EINTR;

@@ -4,7 +4,7 @@ import { Window, Button, Canvas, C } from 'gui';
 export default {
     id: 'calc', title: 'Calculator', icon: 'calc',
     create() {
-        const win = new Window({ title: 'Calculator', x: 420, y: 120, w: 236, h: 290, icon: 'calc', resizable: false });
+        const win = new Window({ title: this.title, x: 420, y: 120, w: 236, h: 290, icon: 'calc', resizable: false });
         let display = '0', acc = null, op = null, fresh = true;
         const show = (v) => {
             display = Number.isFinite(v) ? String(+v.toPrecision(12)) : 'Error';

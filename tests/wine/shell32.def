@@ -1,0 +1,9 @@
+LIBRARY SHELL32.dll
+EXPORTS
+ShellAboutA@16
+ShellAboutW@16
+ShellExecuteA@24
+DragAcceptFiles@8
+DragFinish@4
+DragQueryFileW@16
+

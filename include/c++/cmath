@@ -1,0 +1,39 @@
+// <cmath> - Kiwi C++: <math.h> in namespace std, with float and long
+// double overloads of every function.
+#pragma once
+#include <math.h>
+
+namespace std {
+using ::float_t; using ::double_t;
+using ::fpclassify; using ::isnan; using ::isinf; using ::isfinite; using ::isnormal; using ::signbit;
+
+#define __KIWI_CMATH1(fn) using ::fn; \
+    inline float fn(float x) { return ::fn##f(x); } \
+    inline long double fn(long double x) { return ::fn##l(x); }
+#define __KIWI_CMATH2(fn) using ::fn; \
+    inline float fn(float x, float y) { return ::fn##f(x, y); } \
+    inline long double fn(long double x, long double y) { return ::fn##l(x, y); }
+
+__KIWI_CMATH1(fabs) __KIWI_CMATH1(floor) __KIWI_CMATH1(ceil) __KIWI_CMATH1(trunc)
+__KIWI_CMATH1(round) __KIWI_CMATH1(rint) __KIWI_CMATH1(nearbyint) __KIWI_CMATH1(sqrt)
+__KIWI_CMATH1(cbrt) __KIWI_CMATH1(exp) __KIWI_CMATH1(exp2) __KIWI_CMATH1(expm1)
+__KIWI_CMATH1(log) __KIWI_CMATH1(log2) __KIWI_CMATH1(log10) __KIWI_CMATH1(log1p)
+__KIWI_CMATH1(logb) __KIWI_CMATH1(sin) __KIWI_CMATH1(cos) __KIWI_CMATH1(tan)
+__KIWI_CMATH1(asin) __KIWI_CMATH1(acos) __KIWI_CMATH1(atan) __KIWI_CMATH1(sinh)
+__KIWI_CMATH1(cosh) __KIWI_CMATH1(tanh) __KIWI_CMATH1(asinh) __KIWI_CMATH1(acosh)
+__KIWI_CMATH1(atanh) __KIWI_CMATH1(erf) __KIWI_CMATH1(erfc) __KIWI_CMATH1(tgamma)
+__KIWI_CMATH1(lgamma)
+__KIWI_CMATH2(fmod) __KIWI_CMATH2(remainder) __KIWI_CMATH2(pow) __KIWI_CMATH2(atan2)
+__KIWI_CMATH2(hypot) __KIWI_CMATH2(fmin) __KIWI_CMATH2(fmax) __KIWI_CMATH2(fdim)
+__KIWI_CMATH2(copysign) __KIWI_CMATH2(nextafter)
+#undef __KIWI_CMATH1
+#undef __KIWI_CMATH2
+
+using ::modf; using ::frexp; using ::ldexp; using ::scalbn; using ::ilogb;
+using ::lrint; using ::llrint; using ::lround; using ::llround; using ::fma; using ::nan;
+inline float pow(float x, int y) { return ::powf(x, (float)y); }
+inline double pow(double x, int y) { return ::pow(x, (double)y); }
+inline float abs(float x) { return ::fabsf(x); }
+inline double abs(double x) { return ::fabs(x); }
+inline long double abs(long double x) { return ::fabsl(x); }
+}

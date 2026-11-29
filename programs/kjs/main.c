@@ -29,6 +29,8 @@
 #include <sys/wait.h>
 #include <sys/time.h>
 #include <sys/utsname.h>
+#include <sys/ioctl.h>
+#include <pwd.h>
 
 #ifdef KJS_HOST
 #include <termios.h>
@@ -44,6 +46,7 @@
 #include "quickjs.h"
 
 static const char *libdir = KJS_LIBDIR_DEFAULT;
+static const char *sod_component = "kjs";
 
 /* ------------------------------------------------------------------ */
 /* host stand-ins for Kiwi-specific system calls                       */
@@ -201,9 +204,35 @@ static void print_error(JSContext *ctx, JSValueConst exc)
     free(d.buf);
 }
 
+static void sod_report(JSContext *ctx, JSValueConst exc)
+{
+    struct dbuf_s d = { 0 };
+    inspect(ctx, exc, &d);
+    dbuf_write(&d, "\n", 1);
+
+    /* Serial output is always visible, even before the SOD watchdog picks it up. */
+    static const char hdr[] = "\033[1;31m[SOD] KJS exception\033[0m\n";
+    write_all(2, hdr, sizeof hdr - 1);
+    write_all(2, d.buf, d.len);
+
+    if (strcmp(sod_component, "sod") != 0) {
+        int fd = open("/tmp/kjs-sod.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            char comp[128];
+            int clen = snprintf(comp, sizeof comp, "component=%s\n", sod_component);
+            if (clen > 0)
+                write_all(fd, comp, (size_t)clen < sizeof comp ? (size_t)clen : sizeof comp - 1);
+            write_all(fd, d.buf, d.len);
+            close(fd);
+        }
+    }
+    free(d.buf);
+}
+
 static void dump_exception(JSContext *ctx)
 {
     JSValue e = JS_GetException(ctx);
+    sod_report(ctx, e);
     print_error(ctx, e);
     JS_FreeValue(ctx, e);
 }
@@ -425,6 +454,16 @@ static JSValue js_fstat(JSContext *ctx, JSValueConst this, int argc, JSValueCons
     if (fstat(arg_int(ctx, argc, argv, 0, -1), &st) < 0)
         return throw_errno(ctx, "fstat", 0);
     return stat_obj(ctx, &st);
+}
+
+static JSValue js_ioctl(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    int fd = arg_int(ctx, argc, argv, 0, 0);
+    int req = arg_int(ctx, argc, argv, 1, 0);
+    long arg = argc > 2 ? (long)arg_int(ctx, argc, argv, 2, 0) : 0;
+    int r = ioctl(fd, req, arg);
+    if (r < 0) return throw_errno(ctx, "ioctl", 0);
+    return JS_NewInt32(ctx, r);
 }
 
 static JSValue js_readdir(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
@@ -686,6 +725,78 @@ static JSValue js_poweroff(JSContext *ctx, JSValueConst this, int argc, JSValueC
     return JS_UNDEFINED;
 }
 
+static JSValue js_gpu(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    (void)this; (void)argc; (void)argv;
+    /* Use the same discovered-device model; exact fields are exposed by gfx.gpuInfo(). */
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "device", JS_NewString(ctx, "/dev/gpu0"));
+    JS_SetPropertyStr(ctx, o, "driver", JS_NewString(ctx, "kiwi-software-dwm"));
+    JS_SetPropertyStr(ctx, o, "hardwareAccel", JS_FALSE);
+    JS_SetPropertyStr(ctx, o, "dwm", JS_TRUE);
+    return o;
+}
+
+#ifndef KJS_HOST
+char *__crypt_sha256(const char *, const char *, char *);
+static JSValue js_account(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    if (argc != 3) return JS_ThrowTypeError(ctx, "expected operation, account and password");
+    int32_t op;
+    if (JS_ToInt32(ctx, &op, argv[0]) < 0) return JS_EXCEPTION;
+    if (op != ACCOUNT_PASSWORD && op != ACCOUNT_CREATE && op != ACCOUNT_LOGIN && op != ACCOUNT_VERIFY)
+        return JS_ThrowTypeError(ctx, "invalid account operation");
+    size_t nl, pl;
+    const char *name = JS_ToCStringLen(ctx, &nl, argv[1]);
+    const char *password = JS_ToCStringLen(ctx, &pl, argv[2]);
+    struct kiwi_account account = {0};
+    int result = -EINVAL;
+    if (name && password && nl && nl < sizeof account.name && nl == strlen(name)
+        && pl <= 128 && pl == strlen(password)) {
+        strlcpy(account.name, name, sizeof account.name);
+        char setting[24], hash[128];
+        snprintf(setting, sizeof setting, "$5$%.16s", name);
+        if (!pl || __crypt_sha256(password, setting, hash) == hash) {
+            if (pl) strlcpy(account.verifier, hash, sizeof account.verifier);
+            result = kiwi_syscall(SYS_account, op, 0, (long)&account, 0, 0);
+        }
+        memset(hash, 0, sizeof hash);
+    }
+    JS_FreeCString(ctx, password);
+    JS_FreeCString(ctx, name);
+    if (result < 0) return JS_ThrowInternalError(ctx, "%s", strerror(-result));
+    return JS_UNDEFINED;
+}
+static JSValue js_accounts(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    JSValue list = JS_NewArray(ctx);
+    struct passwd *pw;
+    setpwent();
+    while ((pw = getpwent()))
+        JS_SetPropertyUint32(ctx, list, pw->pw_uid, JS_NewString(ctx, pw->pw_name));
+    endpwent();
+    return list;
+}
+#endif
+
+static JSValue js_user(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    (void)this; (void)argc; (void)argv;
+    uid_t uid = getuid();
+    gid_t gid = getgid();
+    struct passwd *pw = getpwuid(uid);
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "name", JS_NewString(ctx, pw && pw->pw_name ? pw->pw_name : "root"));
+    JS_SetPropertyStr(ctx, o, "gecos", JS_NewString(ctx, pw && pw->pw_gecos ? pw->pw_gecos : "Kiwi administrator"));
+    JS_SetPropertyStr(ctx, o, "home", JS_NewString(ctx, pw && pw->pw_dir ? pw->pw_dir : "/root"));
+    JS_SetPropertyStr(ctx, o, "shell", JS_NewString(ctx, pw && pw->pw_shell ? pw->pw_shell : "/bin/kbash"));
+    JS_SetPropertyStr(ctx, o, "uid", JS_NewInt32(ctx, (int32_t)uid));
+    JS_SetPropertyStr(ctx, o, "euid", JS_NewInt32(ctx, (int32_t)geteuid()));
+    JS_SetPropertyStr(ctx, o, "gid", JS_NewInt32(ctx, (int32_t)gid));
+    JS_SetPropertyStr(ctx, o, "egid", JS_NewInt32(ctx, (int32_t)getegid()));
+    return o;
+}
+
 /* ------------------------------------------------------------------ */
 /* sys.* : terminal and memory compression                            */
 
@@ -788,6 +899,7 @@ static const JSCFunctionListEntry sys_funcs[] = {
     JS_CFUNC_DEF("write", 2, js_write),
     JS_CFUNC_DEF("read", 3, js_read),
     JS_CFUNC_DEF("open", 2, js_open),
+    JS_CFUNC_DEF("ioctl", 3, js_ioctl),
     JS_CFUNC_DEF("close", 1, js_close),
     JS_CFUNC_DEF("seek", 3, js_seek),
     JS_CFUNC_DEF("readFile", 2, js_readFile),
@@ -811,6 +923,16 @@ static const JSCFunctionListEntry sys_funcs[] = {
     JS_CFUNC_DEF("kill", 2, js_kill),
     JS_CFUNC_DEF("getpid", 0, js_getpid),
     JS_CFUNC_DEF("getppid", 0, js_getppid),
+#ifndef KJS_HOST
+    JS_CFUNC_DEF("accounts", 0, js_accounts),
+    JS_CFUNC_DEF("account", 3, js_account),
+    JS_PROP_INT32_DEF("ACCOUNT_LOGIN", ACCOUNT_LOGIN, 0),
+    JS_PROP_INT32_DEF("ACCOUNT_CREATE", ACCOUNT_CREATE, 0),
+    JS_PROP_INT32_DEF("ACCOUNT_PASSWORD", ACCOUNT_PASSWORD, 0),
+    JS_PROP_INT32_DEF("ACCOUNT_VERIFY", ACCOUNT_VERIFY, 0),
+#endif
+    JS_CFUNC_DEF("user", 0, js_user),
+    JS_CFUNC_DEF("gpu", 0, js_gpu),
     JS_CFUNC_DEF("setpgid", 2, js_setpgid),
     JS_CFUNC_DEF("sleep", 1, js_sleep),
     JS_CFUNC_DEF("uptime", 0, js_uptime),
@@ -818,6 +940,7 @@ static const JSCFunctionListEntry sys_funcs[] = {
     JS_CFUNC_DEF("ps", 0, js_ps),
     JS_CFUNC_DEF("uname", 0, js_uname),
     JS_CFUNC_DEF("poweroff", 0, js_poweroff),
+    JS_PROP_INT32_DEF("FIONBIO", 0x5421, 0),
     JS_CFUNC_DEF("ttyRaw", 1, js_ttyRaw),
     JS_CFUNC_DEF("ttySetFg", 1, js_ttySetFg),
     JS_CFUNC_DEF("ttySize", 0, js_ttySize),
@@ -1194,6 +1317,7 @@ int main(int argc, char **argv)
     JSContext *ctx = new_context(rt, argc - i, argv + i);
     int rc = 0;
     if (expr) {
+        sod_component = "cmdline";
         JSValue v = JS_Eval(ctx, expr, strlen(expr), "<cmdline>", JS_EVAL_TYPE_GLOBAL);
         if (JS_IsException(v)) {
             dump_exception(ctx);
@@ -1205,8 +1329,11 @@ int main(int argc, char **argv)
         if (rc == 0 && run_loop(ctx, JS_UNDEFINED) < 0)
             rc = 1;
     } else if (i < argc) {
+        const char *slash = strrchr(argv[i], '/');
+        sod_component = slash ? slash + 1 : argv[i];
         rc = run_module_file(ctx, argv[i], check);
     } else {
+        sod_component = "repl";
         char repl[256];
         snprintf(repl, sizeof repl, "%s/repl.js", libdir);
         rc = run_module_file(ctx, repl, 0);

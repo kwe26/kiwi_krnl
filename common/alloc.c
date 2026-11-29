@@ -256,3 +256,27 @@ move:;
     aheap_free(h, p);
     return q;
 }
+
+/* aligned allocation: over-allocate, then give the leading slack back as
+   a free chunk so free() works on the aligned pointer */
+void *aheap_memalign(struct aheap *h, size_t align, size_t n)
+{
+    if (align <= 8)
+        return aheap_alloc(h, n);
+    if (align & (align - 1))
+        return 0;
+    char *m = aheap_alloc(h, n + align + MINCHUNK);
+    if (!m)
+        return 0;
+    uintptr_t p = ((uintptr_t)m + align - 1) & ~(uintptr_t)(align - 1);
+    if (p == (uintptr_t)m)
+        return m;
+    if (p - (uintptr_t)m < MINCHUNK)
+        p += align;
+    struct achunk *c = CHUNK(m), *nc = CHUNK((void *)p);
+    size_t lead = (size_t)((char *)nc - (char *)c), total = CSIZE(c);
+    nc->size = (total - lead) | INUSE;
+    c->size = lead | INUSE | (c->size & PINUSE);
+    aheap_free(h, MEM(c));
+    return (void *)p;
+}

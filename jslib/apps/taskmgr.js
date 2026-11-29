@@ -7,7 +7,7 @@ import { Window, ListView, Button, Label, Graph, Progress, messageBox, C } from 
 export default {
     id: 'taskmgr', title: 'Task Manager', icon: 'chart', single: true,
     create(desktop) {
-        const win = new Window({ title: 'Task Manager', x: 200, y: 80, w: 520, h: 440, icon: 'chart', minW: 400, minH: 320 });
+        const win = new Window({ title: this.title, x: 200, y: 80, w: 520, h: 440, icon: 'chart', minW: 400, minH: 320 });
         const graph = win.add(new Graph(8, 8, 300, 110, {
             series: [{ values: [], color: C.green }, { values: [], color: C.yellow }],
             label: 'resident (green) / zram (yellow)',

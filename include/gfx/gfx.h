@@ -13,12 +13,15 @@
  */
 #ifndef _GFX_GFX_H
 #define _GFX_GFX_H
+#include <sys/cdefs.h>
 
 #include <stdint.h>
 #include <kiwi/input.h>
+#include <kiwi/gpu.h>
 #include <gfx/colors.h>
+__BEGIN_DECLS
 
-typedef uint32_t gfx_color;              /* 0xRRGGBB */
+typedef uint32_t gfx_color;              /* 0xRRGGBB; alpha is passed separately */
 #define GFX_TRANSPARENT (-1)
 
 typedef struct { int x, y, w, h; } gfx_rect;
@@ -48,6 +51,16 @@ void         gfx_noclip(gfx_surface *s);
 /* ---- primitives ---- */
 void gfx_pixel(gfx_surface *s, int x, int y, gfx_color c);
 void gfx_fill(gfx_surface *s, int x, int y, int w, int h, gfx_color c);
+/* Source-over alpha blending. alpha is 0 (transparent) .. 255 (opaque). */
+void gfx_blend(gfx_surface *s, int x, int y, int w, int h, gfx_color c, int alpha);
+void gfx_round_blend(gfx_surface *s, int x, int y, int w, int h, gfx_color c, int alpha, int radius);
+void gfx_round_frame(gfx_surface *s, int x, int y, int w, int h, gfx_color c, int radius);
+/* DWM-style box blur. Rectangle is modified in place; rounded variant leaves
+   pixels outside the rounded mask untouched. Requires the gpud GPU driver;
+   all modern source-over/blur operations are offloaded to /dev/gpu0 and are
+   no-ops when gpud is stopped. Classic gfx_fill/gfx_frame/gfx_bevel remain. */
+void gfx_blur(gfx_surface *s, int x, int y, int w, int h, int radius);
+void gfx_round_blur(gfx_surface *s, int x, int y, int w, int h, int radius, int corner_radius);
 void gfx_hline(gfx_surface *s, int x, int y, int w, gfx_color c);
 void gfx_vline(gfx_surface *s, int x, int y, int h, gfx_color c);
 void gfx_frame(gfx_surface *s, int x, int y, int w, int h, gfx_color c);   /* outline */
@@ -68,13 +81,35 @@ void gfx_bitmap(gfx_surface *s, int x, int y, int w, int h, const char *art,
 void           gfx_text(gfx_surface *s, int x, int y, const char *str, gfx_color fg,
                         int32_t bg, int flags);
 int            gfx_text_width(const char *str);
+int            gfx_gpu_driver_pid(void);
+int            gfx_gpu_backdrop(gfx_surface *s, gfx_color top, gfx_color bottom);
+int            gfx_gpu_driver_active(void);       /* gpud running and /dev/gpu0 open */
+int            gfx_gpu_info(struct kiwi_gpu_info *out);
+int            gfx_gpu_stats(struct kiwi_gpu_stats *out);
 const uint8_t *gfx_font(void);
 
 /* ---- mouse cursor (drawn on the screen, never in the back buffer) ---- */
 void gfx_cursor_move(int x, int y);
 void gfx_cursor_show(int visible);
 
+/* ---- windows: when the desktop is running, gfx_open() gives the program
+   a window there instead of the whole screen (see <kiwi/wm.h>) ---- */
+int  gfx_open_window(const char *title, int w, int h);   /* a w x h window on the desktop;
+                                                   -1 if no desktop runs (use gfx_open) */
+int  gfx_windowed(void);                        /* 1 inside the desktop */
+void gfx_set_title(const char *title);          /* window title (default: program name) */
+void gfx_mouse(int *x, int *y);                 /* pointer position in screen/surface pixels */
+
+/* ---- wallpapers (also used by the desktop) ----
+   spec: "color:#RRGGBB"  "gradient:#RRGGBB,#RRGGBB"  "pattern:NAME"
+         (windows11, grid, stripes, checker, dots, sunset, kiwi)  "image:/path.bmp"
+   Returns -1 (and paints the modern fallback background) if unusable. */
+int  gfx_wallpaper(gfx_surface *s, const char *spec);
+const char *const *gfx_wallpaper_patterns(void);
+gfx_surface *gfx_load_bmp(const char *path);    /* 24/32-bit uncompressed BMP */
+
 /* ---- input ---- */
 int gfx_poll(gfx_event *ev, int timeout_ms);    /* 1 = event, 0 = timeout, -1 = error */
 
+__END_DECLS
 #endif

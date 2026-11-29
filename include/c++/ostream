@@ -1,0 +1,131 @@
+// <ostream> - Kiwi C++: output streams over a FILE* or a std::string
+#pragma once
+#include <stdio.h>
+#include <string.h>
+#include <string>
+#include <string_view>
+
+namespace std {
+class ios_base {
+public:
+    enum fmtflags : unsigned { dec = 0, hex = 1, oct = 2, basefield = 3, fixed = 4, scientific = 8,
+                               floatfield = 12, boolalpha = 16, showpos = 32, uppercase = 64,
+                               left = 128, showbase = 256 };
+protected:
+    unsigned flags_ = dec;
+    int width_ = 0, precision_ = 6;
+    char fill_ = ' ';
+    bool fail_ = false, eof_ = false;
+public:
+    unsigned flags() const { return flags_; }
+    unsigned setf(unsigned f) { unsigned o = flags_; flags_ |= f; return o; }
+    unsigned setf(unsigned f, unsigned mask) { unsigned o = flags_; flags_ = (flags_ & ~mask) | f; return o; }
+    void unsetf(unsigned f) { flags_ &= ~f; }
+    int width() const { return width_; }
+    int width(int w) { int o = width_; width_ = w; return o; }
+    int precision() const { return precision_; }
+    int precision(int p) { int o = precision_; precision_ = p; return o; }
+    char fill(char c) { char o = fill_; fill_ = c; return o; }
+    bool good() const { return !fail_ && !eof_; }
+    bool fail() const { return fail_; }
+    bool eof() const { return eof_; }
+    bool bad() const { return false; }
+    void clear() { fail_ = eof_ = false; }
+    explicit operator bool() const { return !fail_; }
+    bool operator!() const { return fail_; }
+};
+using ios = ios_base;
+
+class ostream : public ios_base {
+protected:
+    virtual void put_raw(const char *s, size_t n) = 0;
+    void put_padded(const char *s, size_t n)
+    {
+        int pad = width_ > (int)n ? width_ - (int)n : 0;
+        width_ = 0;
+        if (!(flags_ & left)) while (pad-- > 0) put_raw(&fill_, 1);
+        put_raw(s, n);
+        while (pad-- > 0) put_raw(&fill_, 1);
+    }
+    template <class T> ostream &integer(T v, bool is_signed)
+    {
+        char fmt[8], buf[40];
+        int i = 0;
+        fmt[i++] = '%';
+        if ((flags_ & showbase) && (flags_ & basefield)) fmt[i++] = '#';
+        if ((flags_ & showpos) && is_signed) fmt[i++] = '+';
+        fmt[i++] = 'l'; fmt[i++] = 'l';
+        unsigned base = flags_ & basefield;
+        fmt[i++] = base == hex ? (flags_ & uppercase ? 'X' : 'x') : base == oct ? 'o' : is_signed ? 'd' : 'u';
+        fmt[i] = 0;
+        int n = is_signed ? snprintf(buf, sizeof buf, fmt, (long long)v)
+                          : snprintf(buf, sizeof buf, fmt, (unsigned long long)v);
+        put_padded(buf, (size_t)n);
+        return *this;
+    }
+public:
+    virtual ~ostream() = default;
+    virtual ostream &flush() { return *this; }
+    ostream &write(const char *s, size_t n) { put_raw(s, n); return *this; }
+    ostream &put(char c) { put_raw(&c, 1); return *this; }
+
+    ostream &operator<<(const char *s) { put_padded(s ? s : "(null)", s ? strlen(s) : 6); return *this; }
+    ostream &operator<<(char c) { put_padded(&c, 1); return *this; }
+    ostream &operator<<(signed char c) { return *this << (char)c; }
+    ostream &operator<<(unsigned char c) { return *this << (char)c; }
+    ostream &operator<<(const string &s) { put_padded(s.data(), s.size()); return *this; }
+    ostream &operator<<(string_view s) { put_padded(s.data(), s.size()); return *this; }
+    ostream &operator<<(bool b) { return flags_ & boolalpha ? *this << (b ? "true" : "false") : integer(b ? 1 : 0, true); }
+    ostream &operator<<(short v) { return integer(v, true); }
+    ostream &operator<<(unsigned short v) { return integer(v, false); }
+    ostream &operator<<(int v) { return integer(v, true); }
+    ostream &operator<<(unsigned v) { return integer(v, false); }
+    ostream &operator<<(long v) { return integer(v, true); }
+    ostream &operator<<(unsigned long v) { return integer(v, false); }
+    ostream &operator<<(long long v) { return integer(v, true); }
+    ostream &operator<<(unsigned long long v) { return integer(v, false); }
+    ostream &operator<<(double v)
+    {
+        char buf[64];
+        unsigned ff = flags_ & floatfield;
+        const char *f = ff == fixed ? "%.*f" : ff == scientific ? "%.*e" : "%.*g";
+        int n = snprintf(buf, sizeof buf, f, precision_, v);
+        put_padded(buf, (size_t)n);
+        return *this;
+    }
+    ostream &operator<<(float v) { return *this << (double)v; }
+    ostream &operator<<(long double v) { return *this << (double)v; }
+    ostream &operator<<(const void *p) { char buf[16]; int n = snprintf(buf, sizeof buf, "%p", p); put_padded(buf, (size_t)n); return *this; }
+    ostream &operator<<(decltype(nullptr)) { return *this << "nullptr"; }
+    ostream &operator<<(ostream &(*manip)(ostream &)) { return manip(*this); }
+    ostream &operator<<(ios_base &(*manip)(ios_base &)) { manip(*this); return *this; }
+};
+
+/* a stream on a C FILE (cout, cerr, ofstream-like use via fopen) */
+class __kiwi_fostream : public ostream {
+    FILE *f;
+    bool own;
+protected:
+    void put_raw(const char *s, size_t n) override { if (f && fwrite(s, 1, n, f) != n) fail_ = true; }
+public:
+    explicit __kiwi_fostream(FILE *file, bool owned = false) : f(file), own(owned) { if (!f) fail_ = true; }
+    ~__kiwi_fostream() override { if (own && f) fclose(f); }
+    ostream &flush() override { if (f) fflush(f); return *this; }
+};
+
+inline ostream &endl(ostream &o) { o.put('\n'); return o.flush(); }
+inline ostream &ends(ostream &o) { return o.put('\0'); }
+inline ostream &flush(ostream &o) { return o.flush(); }
+inline ios_base &dec(ios_base &s) { s.setf(ios_base::dec, ios_base::basefield); return s; }
+inline ios_base &hex(ios_base &s) { s.setf(ios_base::hex, ios_base::basefield); return s; }
+inline ios_base &oct(ios_base &s) { s.setf(ios_base::oct, ios_base::basefield); return s; }
+inline ios_base &fixed(ios_base &s) { s.setf(ios_base::fixed, ios_base::floatfield); return s; }
+inline ios_base &scientific(ios_base &s) { s.setf(ios_base::scientific, ios_base::floatfield); return s; }
+inline ios_base &defaultfloat(ios_base &s) { s.setf(0, ios_base::floatfield); return s; }
+inline ios_base &boolalpha(ios_base &s) { s.setf(ios_base::boolalpha); return s; }
+inline ios_base &noboolalpha(ios_base &s) { s.unsetf(ios_base::boolalpha); return s; }
+inline ios_base &showbase(ios_base &s) { s.setf(ios_base::showbase); return s; }
+inline ios_base &uppercase(ios_base &s) { s.setf(ios_base::uppercase); return s; }
+inline ios_base &left(ios_base &s) { s.setf(ios_base::left); return s; }
+inline ios_base &right(ios_base &s) { s.unsetf(ios_base::left); return s; }
+}

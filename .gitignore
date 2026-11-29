@@ -32,3 +32,4 @@ Thumbs.db
 
 # Local Claude Code settings
 .claude/settings.local.json
+wine_k/

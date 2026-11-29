@@ -7,14 +7,15 @@ import { Window, TextArea, Button, Label, TextField, messageBox, KEY } from 'gui
 export default {
     id: 'notepad', title: 'Notepad', icon: 'notepad',
     create(desktop, args = {}) {
+        const appTitle = this.title;
         let file = args.file || null;
         let dirty = false;
-        const win = new Window({ title: 'Notepad', x: 140 + Math.random() * 60 | 0, y: 70, w: 520, h: 380, icon: 'notepad' });
+        const win = new Window({ title: appTitle, x: 140 + Math.random() * 60 | 0, y: 70, w: 520, h: 380, icon: 'notepad' });
         const area = win.add(new TextArea(4, 4, 300, 200, { onChange: () => { if (!dirty) { dirty = true; title(); } } }));
         const name = win.add(new TextField(8, 0, 260, file || '/home/untitled.txt'));
         const save = win.add(new Button(0, 0, 70, 24, 'Save', () => doSave()));
         const status = win.add(new Label(0, 0, ''));
-        const title = () => win.setTitle(`${dirty ? '*' : ''}${file ? path.basename(file) : 'Untitled'} - Notepad`);
+        const title = () => win.setTitle(`${dirty ? '*' : ''}${file ? path.basename(file) : 'Untitled'} - ${appTitle}`);
 
         function doSave() {
             const target = name.value.trim();

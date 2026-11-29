@@ -1,0 +1,53 @@
+// <string_view> - Kiwi C++
+#pragma once
+#include <stddef.h>
+#include <string.h>
+
+namespace std {
+class string_view {
+    const char *p = nullptr;
+    size_t n = 0;
+public:
+    static constexpr size_t npos = (size_t)-1;
+    using value_type = char;
+    using size_type = size_t;
+    using const_iterator = const char *;
+    using iterator = const char *;
+    constexpr string_view() noexcept = default;
+    constexpr string_view(const char *s, size_t len) : p(s), n(len) {}
+    constexpr string_view(const char *s) : p(s), n(__builtin_strlen(s)) {}
+    constexpr const char *data() const noexcept { return p; }
+    constexpr size_t size() const noexcept { return n; }
+    constexpr size_t length() const noexcept { return n; }
+    constexpr bool empty() const noexcept { return n == 0; }
+    constexpr const char &operator[](size_t i) const { return p[i]; }
+    constexpr const char *begin() const noexcept { return p; }
+    constexpr const char *end() const noexcept { return p + n; }
+    constexpr char front() const { return p[0]; }
+    constexpr char back() const { return p[n - 1]; }
+    constexpr void remove_prefix(size_t k) { p += k; n -= k; }
+    constexpr void remove_suffix(size_t k) { n -= k; }
+    constexpr string_view substr(size_t pos, size_t len = npos) const
+    { if (pos > n) pos = n; if (len > n - pos) len = n - pos; return string_view(p + pos, len); }
+    int compare(string_view o) const
+    {
+        int r = memcmp(p, o.p, n < o.n ? n : o.n);
+        return r ? r : n < o.n ? -1 : n > o.n;
+    }
+    size_t find(char c, size_t pos = 0) const { for (size_t i = pos; i < n; i++) if (p[i] == c) return i; return npos; }
+    size_t find(string_view s, size_t pos = 0) const
+    {
+        if (s.n == 0) return pos <= n ? pos : npos;
+        for (size_t i = pos; i + s.n <= n; i++) if (!memcmp(p + i, s.p, s.n)) return i;
+        return npos;
+    }
+    size_t rfind(char c, size_t pos = npos) const
+    { if (!n) return npos; for (size_t i = pos < n ? pos + 1 : n; i-- > 0;) if (p[i] == c) return i; return npos; }
+    constexpr bool starts_with(string_view s) const { return n >= s.n && __builtin_memcmp(p, s.p, s.n) == 0; }
+    constexpr bool ends_with(string_view s) const { return n >= s.n && __builtin_memcmp(p + n - s.n, s.p, s.n) == 0; }
+    bool contains(string_view s) const { return find(s) != npos; }
+};
+inline bool operator==(string_view a, string_view b) { return a.size() == b.size() && !memcmp(a.data(), b.data(), a.size()); }
+inline bool operator!=(string_view a, string_view b) { return !(a == b); }
+inline bool operator<(string_view a, string_view b) { return a.compare(b) < 0; }
+}

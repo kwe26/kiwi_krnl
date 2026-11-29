@@ -34,13 +34,24 @@ void vmm_init(void)
     __asm__ volatile("mov %0,%%cr0" :: "r"(cr0));
 }
 
+/* Map a physical MMIO range into shared kernel space. */
+void vmm_map_mmio(uint32_t phys, uint32_t size)
+{
+    uint32_t *pd = PD(kernel_pd);
+    uint32_t first = phys & ~0x3FFFFFu;
+    uint32_t last = (phys + size - 1) & ~0x3FFFFFu;
+    for (uint32_t pa = first; pa <= last; pa += 0x400000u) {
+        pd[pa >> 22] = pa | PTE_P | PTE_W | PTE_PS;
+        invlpg(pa);
+    }
+}
+
 uint32_t vmm_new_pd(void)
 {
     uint32_t pd = kframe_alloc();
     if (!pd)
         return 0;
-    memcpy(PD(pd), PD(kernel_pd), KERNEL_PDES * 4);
-    memset(PD(pd) + KERNEL_PDES, 0, (1024 - KERNEL_PDES) * 4);
+    memcpy(PD(pd), PD(kernel_pd), PAGE_SIZE);      /* share kernel MMIO too */
     return pd;
 }
 
@@ -64,7 +75,7 @@ uint32_t *vmm_pte(uint32_t pd, uint32_t va, int create)
  * The pointer is only valid until the next frame allocation (which may
  * compress this very page).
  */
-uint8_t *vmm_user_page(struct proc *owner, uint32_t pd, uint32_t va, int alloc)
+uint8_t *vmm_user_page(struct vmspace *vm, uint32_t pd, uint32_t va, int alloc)
 {
     va &= PAGE_MASK;
     uint32_t *pte = vmm_pte(pd, va, alloc);
@@ -75,13 +86,13 @@ uint8_t *vmm_user_page(struct proc *owner, uint32_t pd, uint32_t va, int alloc)
         return (uint8_t *)(*pte & PAGE_MASK);
     }
     if (*pte & PTE_Z) {
-        if (zram_page_in(owner, pd, va, pte) < 0)
+        if (zram_page_in(vm, pd, va, pte) < 0)
             return 0;
         return (uint8_t *)(*pte & PAGE_MASK);
     }
     if (!alloc)
         return 0;
-    uint32_t f = uframe_alloc(owner, pd, va);
+    uint32_t f = uframe_alloc(vm, pd, va);
     if (!f)
         return 0;
     memset((void *)f, 0, PAGE_SIZE);
@@ -89,12 +100,16 @@ uint8_t *vmm_user_page(struct proc *owner, uint32_t pd, uint32_t va, int alloc)
     return (uint8_t *)f;
 }
 
-void vmm_unmap_range(struct proc *owner, uint32_t pd, uint32_t start, uint32_t end)
+void vmm_unmap_range(struct vmspace *vm, uint32_t pd, uint32_t start, uint32_t end)
 {
     int cur = read_cr3() == pd;
     for (uint32_t va = start & PAGE_MASK; va < end; ) {
         uint32_t *pde = &PD(pd)[va >> 22];
         if (!(*pde & PTE_P)) {
+            va = (va & ~0x3FFFFFu) + 0x400000u;
+            continue;
+        }
+        if (*pde & PTE_PS) {                 /* shared kernel 4MB mapping */
             va = (va & ~0x3FFFFFu) + 0x400000u;
             continue;
         }
@@ -105,8 +120,8 @@ void vmm_unmap_range(struct proc *owner, uint32_t pd, uint32_t start, uint32_t e
             uframe_release(*pte & PAGE_MASK);
         } else if (*pte & PTE_Z) {
             zram_slot_free(*pte >> 12);
-            if (owner)
-                owner->compressed--;
+            if (vm)
+                vm->compressed--;
         }
         *pte = 0;
         if (cur)
@@ -115,13 +130,13 @@ void vmm_unmap_range(struct proc *owner, uint32_t pd, uint32_t start, uint32_t e
     }
 }
 
-void vmm_free_pd(struct proc *owner, uint32_t pd)
+void vmm_free_pd(struct vmspace *vm, uint32_t pd)
 {
     if (!pd)
         return;
-    vmm_unmap_range(owner, pd, USER_BASE, USER_END);
-    for (int i = KERNEL_PDES; i < 1024; i++) {
-        if (PD(pd)[i] & PTE_P)
+    vmm_unmap_range(vm, pd, PAGE_SIZE, USER_END);   /* Linux below USER_BASE too */
+    for (int i = 0; i < 1024; i++) {
+        if ((PD(pd)[i] & PTE_P) && !(PD(pd)[i] & PTE_PS))
             pmm_free(PD(pd)[i] & PAGE_MASK);
     }
     pmm_free(pd);
@@ -129,13 +144,14 @@ void vmm_free_pd(struct proc *owner, uint32_t pd)
 
 /* fork: duplicate the user half of spd into dpd.  Compressed pages are
  * shared copy-free by bumping the zram slot reference count. */
-int vmm_copy_space(struct proc *dst, uint32_t dpd, uint32_t spd)
+int vmm_copy_space(struct vmspace *dst, uint32_t dpd, uint32_t spd)
 {
-    for (uint32_t va = USER_BASE; va < USER_END; ) {
+    for (uint32_t va = PAGE_SIZE; va < USER_END; ) {       /* include Linux low linked images */
         if (!(PD(spd)[va >> 22] & PTE_P)) {
             va = (va & ~0x3FFFFFu) + 0x400000u;
             continue;
         }
+        if (PD(spd)[va >> 22] & PTE_PS) { va = (va & ~0x3FFFFFu) + 0x400000u; continue; }
         uint32_t *spte = vmm_pte(spd, va, 0);
         if (*spte & (PTE_P | PTE_Z)) {
             uint32_t *dpte = vmm_pte(dpd, va, 1);
@@ -167,32 +183,65 @@ share:
     return 0;
 }
 
+int vmm_protect(struct vmspace *vm, uint32_t pd, uint32_t addr, uint32_t len, int prot)
+{
+    int cur = read_cr3() == pd;
+    uint32_t end = addr + len;
+    for (uint32_t va = addr & PAGE_MASK; va < end; va += PAGE_SIZE) {
+        uint32_t *pte = vmm_pte(pd, va, 0);
+        if (!pte || !(*pte & (PTE_P | PTE_Z)))
+            continue;
+        if (prot == 0) {                    /* PROT_NONE: drop the mapping */
+            if (*pte & PTE_PHYS) {
+                /* keep device mappings */
+            } else if (*pte & PTE_P) {
+                uframe_release(*pte & PAGE_MASK);
+            } else if (*pte & PTE_Z) {
+                zram_slot_free(*pte >> 12);
+                if (vm)
+                    vm->compressed--;
+            }
+            *pte = 0;
+        } else if (prot & 2) {              /* PROT_WRITE */
+            *pte |= PTE_W;
+        } else {
+            *pte &= ~PTE_W;
+        }
+        if (cur)
+            invlpg(va);
+    }
+    return 0;
+}
+
 void page_fault(struct regs *r)
 {
     uint32_t addr = read_cr2();
     struct proc *p = current;
 
-    if (p && p->pd && addr >= USER_BASE && addr < USER_END) {
-        uint32_t *pte = vmm_pte(p->pd, addr, 0);
+    struct vmspace *vm = p ? p->vm : 0;
+    if (vm && vm->pd && addr >= USER_BASE && addr < USER_END) {
+        uint32_t *pte = vmm_pte(vm->pd, addr, 0);
         if (pte && (*pte & PTE_Z)) {
-            if (zram_page_in(p, p->pd, addr & PAGE_MASK, pte) == 0)
+            if (zram_page_in(vm, vm->pd, addr & PAGE_MASK, pte) == 0)
                 return;
             kprintf("%s[%d]: out of memory paging in %x\n", p->name, p->pid, addr);
             do_exit(9);
         }
-        int demand = (addr >= p->heap_start && addr < p->brk) ||
-                     (addr >= USER_STACK_TOP - USER_STACK_MAX) || vma_anon(p, addr);
+        int demand = (addr >= vm->heap_start && addr < vm->brk) ||
+                     (addr >= USER_STACK_TOP - USER_STACK_MAX) || vma_anon(vm, addr);
         if (demand && !(pte && (*pte & PTE_P))) {
-            if (vmm_user_page(p, p->pd, addr, 1))
+            if (vmm_user_page(vm, vm->pd, addr, 1))
                 return;
             kprintf("%s[%d]: out of memory at %x\n", p->name, p->pid, addr);
             do_exit(9);
         }
     }
-    if ((r->cs & 3) == 3 || (p && p->pd && addr >= USER_BASE)) {
+    if ((r->cs & 3) == 3 || (vm && vm->pd && addr >= USER_BASE)) {
         kprintf("\033[31m%s[%d]: segmentation fault at %x (eip=%x err=%x)\033[0m\n",
                 p ? p->name : "?", p ? p->pid : -1, addr, r->eip, r->err);
         do_exit(11);
     }
-    panic("kernel page fault at %x eip=%x err=%x", addr, r->eip, r->err);
+    kpanic(KP_KERNEL_PAGE_FAULT, r, "kernel %s %s address %x",
+           r->err & 2 ? "write to" : "read from",
+           r->err & 1 ? "protected" : "unmapped", addr);
 }

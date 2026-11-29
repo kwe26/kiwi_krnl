@@ -1,0 +1,11 @@
+// <cinttypes> - Kiwi C++: the C header <inttypes.h> in namespace std
+#pragma once
+#include <inttypes.h>
+#include <cstdint>
+namespace std {
+using ::imaxdiv_t;
+using ::imaxabs;
+using ::imaxdiv;
+using ::strtoimax;
+using ::strtoumax;
+}

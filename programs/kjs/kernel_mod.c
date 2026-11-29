@@ -330,6 +330,17 @@ static JSValue k_peek32(JSContext *ctx, JSValueConst this, int argc, JSValueCons
     return JS_NewUint32(ctx, v);
 }
 
+/* kernel.panic(code, message): blue screen on purpose; returns only on error */
+static JSValue k_panic(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    uint32_t code = argc > 0 ? u32(ctx, argv[0]) : KP_MANUALLY_INITIATED_CRASH;
+    const char *msg = argc > 1 ? JS_ToCString(ctx, argv[1]) : 0;
+    kiwi_panic(code, msg);
+    if (msg)
+        JS_FreeCString(ctx, msg);
+    return throw_errno(ctx, "panic");
+}
+
 static const JSCFunctionListEntry kernel_funcs[] = {
     JS_CFUNC_DEF("inb", 1, k_inb), JS_CFUNC_DEF("inw", 1, k_inw), JS_CFUNC_DEF("inl", 1, k_inl),
     JS_CFUNC_DEF("outb", 2, k_outb), JS_CFUNC_DEF("outw", 2, k_outw), JS_CFUNC_DEF("outl", 2, k_outl),
@@ -351,6 +362,17 @@ static const JSCFunctionListEntry kernel_funcs[] = {
     JS_CFUNC_DEF("font", 0, k_font),
     JS_CFUNC_DEF("peek", 2, k_peek),
     JS_CFUNC_DEF("peek32", 1, k_peek32),
+    JS_CFUNC_DEF("panic", 2, k_panic),
+    JS_PROP_INT32_DEF("KP_KERNEL_PANIC", KP_KERNEL_PANIC, 0),
+    JS_PROP_INT32_DEF("KP_MANUALLY_INITIATED_CRASH", KP_MANUALLY_INITIATED_CRASH, 0),
+    JS_PROP_INT32_DEF("KP_CRITICAL_PROCESS_DIED", KP_CRITICAL_PROCESS_DIED, 0),
+    JS_PROP_INT32_DEF("KP_KJS_EXCEPTION", KP_KJS_EXCEPTION, 0),
+    JS_PROP_INT32_DEF("KP_GPU_DRIVER_FAILED", KP_GPU_DRIVER_FAILED, 0),
+    JS_PROP_INT32_DEF("KP_LOGON_DUPLICATE", KP_LOGON_DUPLICATE, 0),
+    JS_PROP_INT32_DEF("KP_DOUBLE_DESKIE", KP_DOUBLE_DESKIE, 0),
+    JS_PROP_INT32_DEF("KP_TEST_PAGE_FAULT", KP_TEST_PAGE_FAULT, 0),
+    JS_PROP_INT32_DEF("KP_TEST_INVALID_OPCODE", KP_TEST_INVALID_OPCODE, 0),
+    JS_PROP_INT32_DEF("KP_TEST_DIVIDE_ERROR", KP_TEST_DIVIDE_ERROR, 0),
     JS_PROP_INT32_DEF("PTE_PRESENT", KPTE_PRESENT, 0),
     JS_PROP_INT32_DEF("PTE_WRITE", KPTE_WRITE, 0),
     JS_PROP_INT32_DEF("PTE_USER", KPTE_USER, 0),

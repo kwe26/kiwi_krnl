@@ -1,0 +1,244 @@
+// <string> - Kiwi C++: std::string (with a small-string buffer) and
+// to_string / stoi.  Out-of-range at() and substr() abort: no exceptions.
+#pragma once
+#include <stddef.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <new>
+#include <utility>
+#include <initializer_list>
+#include <iterator>
+#include <string_view>
+#include <__kiwi_abort>
+
+namespace std {
+class string {
+    char *p;
+    size_t n, cap;
+    char sso[16];
+
+    bool local() const { return p == sso; }
+    void init(const char *s, size_t len)
+    {
+        if (len < sizeof sso) { p = sso; cap = sizeof sso - 1; }
+        else { p = static_cast<char *>(::operator new(len + 1)); cap = len; }
+        memcpy(p, s, len);
+        p[len] = 0;
+        n = len;
+    }
+public:
+    static constexpr size_t npos = (size_t)-1;
+    using value_type = char;
+    using size_type = size_t;
+    using iterator = char *;
+    using const_iterator = const char *;
+    using reverse_iterator = std::reverse_iterator<char *>;
+
+    string() noexcept : p(sso), n(0), cap(sizeof sso - 1) { sso[0] = 0; }
+    string(const char *s) { init(s, strlen(s)); }
+    string(const char *s, size_t len) { init(s, len); }
+    string(size_t count, char c) { init("", 0); resize(count, c); }
+    string(string_view v) { init(v.data(), v.size()); }
+    string(initializer_list<char> l) { init(l.begin(), l.size()); }
+    template <class It, class = decltype(*declval<It>(), ++declval<It &>())>
+    string(It a, It b) { init("", 0); for (; a != b; ++a) push_back(*a); }
+    string(const string &o) { init(o.p, o.n); }
+    string(const string &o, size_t pos, size_t len = npos) { string_view v = string_view(o).substr(pos, len); init(v.data(), v.size()); }
+    string(string &&o) noexcept
+    {
+        if (o.local()) { init(o.p, o.n); }
+        else { p = o.p; n = o.n; cap = o.cap; o.p = o.sso; o.n = 0; o.cap = sizeof o.sso - 1; o.sso[0] = 0; }
+    }
+    ~string() { if (!local()) ::operator delete(p); }
+    string &operator=(const string &o) { if (this != &o) assign(o.p, o.n); return *this; }
+    string &operator=(string &&o) noexcept { if (this != &o) { this->~string(); new (this) string(std::move(o)); } return *this; }
+    string &operator=(const char *s) { return assign(s, strlen(s)); }
+    string &operator=(char c) { return assign(&c, 1); }
+    string &operator=(string_view v) { return assign(v.data(), v.size()); }
+    operator string_view() const noexcept { return string_view(p, n); }
+
+    string &assign(const char *s, size_t len)
+    {
+        if (len > cap) { string t(s, len); swap(t); return *this; }
+        memmove(p, s, len);
+        p[n = len] = 0;
+        return *this;
+    }
+    string &assign(const string &s) { return assign(s.p, s.n); }
+    void swap(string &o) noexcept { string t(std::move(o)); o = std::move(*this); *this = std::move(t); }
+
+    const char *c_str() const noexcept { return p; }
+    const char *data() const noexcept { return p; }
+    char *data() noexcept { return p; }
+    size_t size() const noexcept { return n; }
+    size_t length() const noexcept { return n; }
+    size_t capacity() const noexcept { return cap; }
+    bool empty() const noexcept { return n == 0; }
+    char &operator[](size_t i) { return p[i]; }
+    const char &operator[](size_t i) const { return p[i]; }
+    char &at(size_t i) { if (i >= n) __kiwi_cxx_fatal("string::at: index out of range"); return p[i]; }
+    char &front() { return p[0]; }
+    char &back() { return p[n - 1]; }
+    char front() const { return p[0]; }
+    char back() const { return p[n - 1]; }
+    char *begin() noexcept { return p; }
+    char *end() noexcept { return p + n; }
+    const char *begin() const noexcept { return p; }
+    const char *end() const noexcept { return p + n; }
+    reverse_iterator rbegin() { return reverse_iterator(end()); }
+    reverse_iterator rend() { return reverse_iterator(begin()); }
+
+    void reserve(size_t c)
+    {
+        if (c <= cap) return;
+        char *np = static_cast<char *>(::operator new(c + 1));
+        memcpy(np, p, n + 1);
+        if (!local()) ::operator delete(p);
+        p = np;
+        cap = c;
+    }
+    void resize(size_t c, char ch = 0)
+    {
+        if (c > n) { reserve(c > cap * 2 ? c : cap * 2); memset(p + n, ch, c - n); }
+        p[n = c] = 0;
+    }
+    void clear() noexcept { p[n = 0] = 0; }
+    void shrink_to_fit() {}
+
+    string &append(const char *s, size_t len)
+    {
+        if (n + len > cap) {
+            if (s >= p && s < p + n) { string t(s, len); return append(t.p, t.n); }
+            reserve(n + len > cap * 2 ? n + len : cap * 2);
+        }
+        memcpy(p + n, s, len);
+        p[n += len] = 0;
+        return *this;
+    }
+    string &append(const char *s) { return append(s, strlen(s)); }
+    string &append(const string &s) { return append(s.p, s.n); }
+    string &append(size_t count, char c) { resize(n + count, c); return *this; }
+    string &append(string_view v) { return append(v.data(), v.size()); }
+    void push_back(char c) { append(&c, 1); }
+    void pop_back() { p[--n] = 0; }
+    string &operator+=(const string &s) { return append(s); }
+    string &operator+=(const char *s) { return append(s); }
+    string &operator+=(char c) { push_back(c); return *this; }
+    string &operator+=(string_view v) { return append(v); }
+
+    string &insert(size_t pos, const char *s, size_t len)
+    {
+        string t(p, pos);
+        t.append(s, len);
+        t.append(p + pos, n - pos);
+        swap(t);
+        return *this;
+    }
+    string &insert(size_t pos, const string &s) { return insert(pos, s.p, s.n); }
+    string &insert(size_t pos, const char *s) { return insert(pos, s, strlen(s)); }
+    string &insert(size_t pos, size_t count, char c) { return insert(pos, string(count, c)); }
+    string &erase(size_t pos = 0, size_t len = npos)
+    {
+        if (pos > n) __kiwi_cxx_fatal("string::erase: position out of range");
+        if (len > n - pos) len = n - pos;
+        memmove(p + pos, p + pos + len, n - pos - len + 1);
+        n -= len;
+        return *this;
+    }
+    char *erase(char *it) { size_t i = it - p; erase(i, 1); return p + i; }
+    string &replace(size_t pos, size_t len, const string &s)
+    {
+        if (len > n - pos) len = n - pos;
+        string t(p, pos);
+        t.append(s);
+        t.append(p + pos + len, n - pos - len);
+        swap(t);
+        return *this;
+    }
+
+    string substr(size_t pos = 0, size_t len = npos) const
+    {
+        if (pos > n) __kiwi_cxx_fatal("string::substr: position out of range");
+        if (len > n - pos) len = n - pos;
+        return string(p + pos, len);
+    }
+    int compare(const string &o) const { return string_view(*this).compare(o); }
+    int compare(const char *s) const { return string_view(*this).compare(s); }
+    size_t find(char c, size_t pos = 0) const { return string_view(*this).find(c, pos); }
+    size_t find(const char *s, size_t pos = 0) const { return string_view(*this).find(s, pos); }
+    size_t find(const string &s, size_t pos = 0) const { return string_view(*this).find(s, pos); }
+    size_t rfind(char c, size_t pos = npos) const { return string_view(*this).rfind(c, pos); }
+    size_t rfind(const string &s, size_t pos = npos) const
+    {
+        if (s.n > n) return npos;
+        for (size_t i = (pos < n - s.n ? pos : n - s.n) + 1; i-- > 0;)
+            if (!memcmp(p + i, s.p, s.n)) return i;
+        return npos;
+    }
+    size_t find_first_of(const char *set, size_t pos = 0) const
+    { for (size_t i = pos; i < n; i++) if (strchr(set, p[i])) return i; return npos; }
+    size_t find_first_not_of(const char *set, size_t pos = 0) const
+    { for (size_t i = pos; i < n; i++) if (!strchr(set, p[i])) return i; return npos; }
+    size_t find_last_of(const char *set) const
+    { for (size_t i = n; i-- > 0;) if (strchr(set, p[i])) return i; return npos; }
+    size_t find_last_not_of(const char *set) const
+    { for (size_t i = n; i-- > 0;) if (!strchr(set, p[i])) return i; return npos; }
+    bool starts_with(string_view s) const { return string_view(*this).starts_with(s); }
+    bool ends_with(string_view s) const { return string_view(*this).ends_with(s); }
+    bool contains(string_view s) const { return find(s.data(), 0) != npos; }
+};
+
+inline string operator+(const string &a, const string &b) { string r(a); r += b; return r; }
+inline string operator+(const string &a, const char *b) { string r(a); r += b; return r; }
+inline string operator+(const char *a, const string &b) { string r(a); r += b; return r; }
+inline string operator+(const string &a, char c) { string r(a); r += c; return r; }
+inline string operator+(char c, const string &b) { string r(1, c); r += b; return r; }
+inline string operator+(string &&a, const string &b) { a += b; return std::move(a); }
+inline string operator+(string &&a, const char *b) { a += b; return std::move(a); }
+inline bool operator==(const string &a, const string &b) { return a.size() == b.size() && !memcmp(a.data(), b.data(), a.size()); }
+inline bool operator==(const string &a, const char *b) { return !strcmp(a.c_str(), b); }
+inline bool operator==(const char *a, const string &b) { return !strcmp(a, b.c_str()); }
+inline bool operator!=(const string &a, const string &b) { return !(a == b); }
+inline bool operator!=(const string &a, const char *b) { return !(a == b); }
+inline bool operator<(const string &a, const string &b) { return a.compare(b) < 0; }
+inline bool operator>(const string &a, const string &b) { return a.compare(b) > 0; }
+inline bool operator<=(const string &a, const string &b) { return a.compare(b) <= 0; }
+inline bool operator>=(const string &a, const string &b) { return a.compare(b) >= 0; }
+
+inline string to_string(int v) { char b[16]; return string(b, (size_t)snprintf(b, sizeof b, "%d", v)); }
+inline string to_string(unsigned v) { char b[16]; return string(b, (size_t)snprintf(b, sizeof b, "%u", v)); }
+inline string to_string(long v) { char b[24]; return string(b, (size_t)snprintf(b, sizeof b, "%ld", v)); }
+inline string to_string(unsigned long v) { char b[24]; return string(b, (size_t)snprintf(b, sizeof b, "%lu", v)); }
+inline string to_string(long long v) { char b[24]; return string(b, (size_t)snprintf(b, sizeof b, "%lld", v)); }
+inline string to_string(unsigned long long v) { char b[24]; return string(b, (size_t)snprintf(b, sizeof b, "%llu", v)); }
+inline string to_string(double v) { char b[64]; return string(b, (size_t)snprintf(b, sizeof b, "%f", v)); }
+inline string to_string(float v) { return to_string((double)v); }
+inline int stoi(const string &s, size_t *idx = nullptr, int base = 10)
+{ char *e; long v = strtol(s.c_str(), &e, base); if (idx) *idx = e - s.c_str(); return (int)v; }
+inline long stol(const string &s, size_t *idx = nullptr, int base = 10)
+{ char *e; long v = strtol(s.c_str(), &e, base); if (idx) *idx = e - s.c_str(); return v; }
+inline long long stoll(const string &s, size_t *idx = nullptr, int base = 10)
+{ char *e; long long v = strtoll(s.c_str(), &e, base); if (idx) *idx = e - s.c_str(); return v; }
+inline unsigned long stoul(const string &s, size_t *idx = nullptr, int base = 10)
+{ char *e; unsigned long v = strtoul(s.c_str(), &e, base); if (idx) *idx = e - s.c_str(); return v; }
+inline double stod(const string &s, size_t *idx = nullptr)
+{ char *e; double v = strtod(s.c_str(), &e); if (idx) *idx = e - s.c_str(); return v; }
+inline float stof(const string &s, size_t *idx = nullptr) { return (float)stod(s, idx); }
+
+/* FNV-1a, also used by <functional> std::hash */
+inline size_t __kiwi_hash_bytes(const void *d, size_t n)
+{
+    const unsigned char *b = static_cast<const unsigned char *>(d);
+    size_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
+    return h;
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wliteral-suffix"
+inline namespace literals { inline namespace string_literals {
+inline string operator""s(const char *s, size_t n) { return string(s, n); }
+} }
+#pragma GCC diagnostic pop
+}

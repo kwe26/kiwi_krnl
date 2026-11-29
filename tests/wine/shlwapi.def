@@ -1,0 +1,12 @@
+LIBRARY SHLWAPI.dll
+EXPORTS
+PathFileExistsA@4
+StrCmpNW@12
+StrStrW@8
+StrStrIW@8
+StrRStrIW@12
+PathFindFileNameW@4
+StrCmpNIW@12
+wnsprintfW
+
+

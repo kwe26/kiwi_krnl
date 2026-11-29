@@ -9,7 +9,7 @@ export default {
     id: 'about', title: 'About Kiwi', icon: 'kiwi', single: true,
     create() {
         const u = sys.uname(), z = kz.stats(), c = kernel.cpu(), m = sys.memoryUsage();
-        const win = new Window({ title: 'About Kiwi', x: 230, y: 140, w: 470, h: 290, icon: 'kiwi', resizable: false });
+        const win = new Window({ title: this.title, x: 230, y: 140, w: 470, h: 290, icon: 'kiwi', resizable: false });
         const lines = [
             [`${u.sysname} ${u.release}`, 1],
             ['A tiny Unix-like kernel with compressed', 0],

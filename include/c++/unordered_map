@@ -1,0 +1,91 @@
+// <unordered_map> - Kiwi C++: a separate-chaining hash table
+#pragma once
+#include <vector>
+#include <utility>
+#include <functional>
+#include <__kiwi_abort>
+
+namespace std {
+template <class K, class V, class H = hash<K>, class Eq = equal_to<K>> class unordered_map {
+public:
+    using key_type = K;
+    using mapped_type = V;
+    using value_type = pair<K, V>;
+private:
+    struct node { value_type kv; node *next; };
+    vector<node *> buckets;
+    size_t count_ = 0;
+    H hasher;
+    Eq eq;
+    size_t slot(const K &k) const { return hasher(k) % buckets.size(); }
+    void rehash_if_needed()
+    {
+        if (buckets.empty()) { buckets.assign(16, nullptr); return; }
+        if (count_ < buckets.size()) return;
+        vector<node *> nb(buckets.size() * 2, nullptr);
+        for (node *b : buckets)
+            while (b) { node *nx = b->next; size_t s = hasher(b->kv.first) % nb.size(); b->next = nb[s]; nb[s] = b; b = nx; }
+        buckets.swap(nb);
+    }
+    node *lookup(const K &k) const
+    {
+        if (buckets.empty()) return nullptr;
+        for (node *n = buckets[slot(k)]; n; n = n->next) if (eq(n->kv.first, k)) return n;
+        return nullptr;
+    }
+public:
+    class iterator {
+        const unordered_map *m; size_t b; node *n;
+        friend class unordered_map;
+        void skip() { while (!n && ++b < m->buckets.size()) n = m->buckets[b]; }
+    public:
+        iterator(const unordered_map *mm, size_t bb, node *nn) : m(mm), b(bb), n(nn) { if (m && !n) skip(); }
+        value_type &operator*() const { return n->kv; }
+        value_type *operator->() const { return &n->kv; }
+        iterator &operator++() { n = n->next; if (!n) skip(); return *this; }
+        bool operator==(const iterator &o) const { return n == o.n; }
+        bool operator!=(const iterator &o) const { return n != o.n; }
+    };
+    using const_iterator = iterator;
+    unordered_map() = default;
+    unordered_map(initializer_list<value_type> l) { for (auto &e : l) insert(e); }
+    unordered_map(const unordered_map &o) { for (auto &e : o) insert(e); }
+    unordered_map &operator=(const unordered_map &o) { if (this != &o) { clear(); for (auto &e : o) insert(e); } return *this; }
+    ~unordered_map() { clear(); }
+    iterator begin() const { return buckets.empty() ? end() : iterator(this, 0, buckets[0]); }
+    iterator end() const { return iterator(nullptr, 0, nullptr); }
+    size_t size() const { return count_; }
+    bool empty() const { return count_ == 0; }
+    void clear()
+    {
+        for (node *&b : buckets) while (b) { node *nx = b->next; delete b; b = nx; }
+        count_ = 0;
+    }
+    iterator find(const K &k) const { node *n = lookup(k); return n ? iterator(this, slot(k), n) : end(); }
+    size_t count(const K &k) const { return lookup(k) != nullptr; }
+    bool contains(const K &k) const { return count(k) != 0; }
+    pair<iterator, bool> insert(const value_type &kv)
+    {
+        if (node *n = lookup(kv.first)) return { iterator(this, slot(kv.first), n), false };
+        rehash_if_needed();
+        size_t s = slot(kv.first);
+        buckets[s] = new node{ kv, buckets[s] };
+        count_++;
+        return { iterator(this, s, buckets[s]), true };
+    }
+    template <class... A> pair<iterator, bool> emplace(A &&...a) { return insert(value_type(std::forward<A>(a)...)); }
+    V &operator[](const K &k)
+    {
+        if (node *n = lookup(k)) return n->kv.second;
+        return insert(value_type(k, V())).first->second;
+    }
+    V &at(const K &k) { node *n = lookup(k); if (!n) __kiwi_cxx_fatal("unordered_map::at: key not found"); return n->kv.second; }
+    size_t erase(const K &k)
+    {
+        if (buckets.empty()) return 0;
+        for (node **pp = &buckets[slot(k)]; *pp; pp = &(*pp)->next)
+            if (eq((*pp)->kv.first, k)) { node *d = *pp; *pp = d->next; delete d; count_--; return 1; }
+        return 0;
+    }
+};
+}

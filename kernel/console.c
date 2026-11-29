@@ -372,6 +372,8 @@ static uint32_t key_char(uint8_t sc)
     return (uint8_t)c;
 }
 
+static int scroll_hits;
+
 void keyboard_irq(void)
 {
     uint8_t sc = inb(0x60);
@@ -387,6 +389,18 @@ void keyboard_irq(void)
     else if (sc == 0x38) alt = !release;
     else if (!ext && sc == 0x3A) { if (!release) caps = !caps; }
     else modifier = 0;
+
+    /* CrashOnCtrlScroll: hold Ctrl, press Scroll Lock twice */
+    if (!release && !ext && sc == 0x46) {
+        if (ctrl && ++scroll_hits >= 2)
+            kpanic(KP_MANUALLY_INITIATED_CRASH, 0,
+                   "the user pressed Ctrl+Scroll Lock twice");
+        if (!ctrl)
+            scroll_hits = 0;
+        return;
+    }
+    if (!release && !modifier)
+        scroll_hits = 0;
 
     if (input_grabbed) {
         /* /dev/input owns the keyboard: deliver press and release events */

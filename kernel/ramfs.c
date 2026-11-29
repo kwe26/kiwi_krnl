@@ -539,7 +539,7 @@ void ramfs_load_initrd(const uint8_t *img, uint32_t len)
         if (n && type == T_FILE && csize) {
             n->zdata = kmalloc(csize);
             if (!n->zdata)
-                panic("initrd: out of memory");
+                kpanic(KP_NO_MEMORY, 0, "initrd: out of memory");
             memcpy(n->zdata, e + 12 + plen, csize);
             n->zlen = csize;
             n->zmethod = method;

@@ -1,0 +1,47 @@
+#!/bin/sh
+# kiwi-cc / kiwi-c++ - GNU cross compilers for Kiwi programs.
+#
+#   tools/kiwi-cc  -O2 -o hello hello.c          (gcc)
+#   tools/kiwi-c++ -O2 -o demo demo.cpp          (g++, Kiwi's C++ library)
+#   tools/kiwi-cc  -c util.c                      (compile only)
+#
+# Compiles against Kiwi's headers (include/, include/c++/) and links a
+# static i386 ELF with Kiwi's crt0, libc (and libkxx for C++) at the
+# Kiwi user base address.  Run `make` once first so build/ has the
+# libraries.  Copy the result into rootfs/ (or build/root/) to ship it.
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+B="$ROOT/build"
+case "$(basename "$0")" in
+    *++) DRIVER=${CXX:-g++}
+         LANGFLAGS="-std=gnu++20 -nostdinc++ -I$ROOT/include/c++ -fno-exceptions -fno-rtti -fno-threadsafe-statics"
+         RUNTIME="$B/libkxx.a" ;;
+    *)   DRIVER=${CC:-gcc}
+         LANGFLAGS="-std=gnu11"
+         RUNTIME="" ;;
+esac
+FLAGS="-m32 -nostdinc -I$ROOT/include -D__kiwi__ -fno-pie -fno-pic -fno-stack-protector \
+       -fcf-protection=none -fno-asynchronous-unwind-tables -U_FORTIFY_SOURCE $LANGFLAGS"
+
+# -lm, -lc, -lrt, -ldl, -lstdc++ all live in libc.a/libkxx.a: drop them so
+# the host's libraries are never pulled in
+link=1
+n=$#
+while [ $n -gt 0 ]; do
+    a=$1; shift; n=$((n - 1))
+    case "$a" in
+        -c|-E|-S|-M|-MM|-fsyntax-only) link=0 ;;
+        -lm|-lc|-lrt|-ldl|-lstdc++|-lsupc++) continue ;;
+    esac
+    set -- "$@" "$a"
+done
+for lib in "$B/libc.a" "$B/u/lib/crt0.o" $RUNTIME; do
+    [ $link = 0 ] || [ -f "$lib" ] || { echo "kiwi-cc: $lib missing: run make first" >&2; exit 1; }
+done
+
+if [ $link = 0 ]; then
+    exec $DRIVER $FLAGS "$@"
+fi
+LIBGCC=$($DRIVER -m32 -print-libgcc-file-name)
+# user arguments sit between crt0 and the libraries, like gcc's own crt1.o
+exec $DRIVER $FLAGS -static -nostdlib -no-pie -Wl,-T,"$ROOT/lib/user.ld" -Wl,--build-id=none \
+    "$B/u/lib/crt0.o" "$@" $RUNTIME "$B/libc.a" "$LIBGCC"

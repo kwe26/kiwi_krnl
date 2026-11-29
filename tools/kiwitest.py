@@ -117,7 +117,7 @@ def main():
     qemu = ['qemu-system-i386', '-m', a.mem, '-kernel', f'{ROOT}/build/kiwi.elf',
             '-initrd', f'{ROOT}/build/initrd.img', '-serial', 'stdio',
             '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04', '-no-reboot',
-            '-append', a.append]
+            '-append', a.append, '-nic', 'user,model=e1000']
     if os.access('/dev/kvm', os.W_OK):
         qemu.insert(1, '-enable-kvm')
     if not a.window:

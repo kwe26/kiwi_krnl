@@ -1,0 +1,35 @@
+// <sstream> - Kiwi C++: string streams
+#pragma once
+#include <ostream>
+#include <istream>
+
+namespace std {
+class ostringstream : public ostream {
+    string buf;
+protected:
+    void put_raw(const char *s, size_t n) override { buf.append(s, n); }
+public:
+    ostringstream() = default;
+    explicit ostringstream(const string &s) : buf(s) {}
+    string str() const { return buf; }
+    void str(const string &s) { buf = s; }
+};
+
+class istringstream : public istream {
+    string buf;
+    size_t pos = 0;
+protected:
+    int get_raw() override { return pos < buf.size() ? (unsigned char)buf[pos++] : EOF; }
+    void unget_raw(int c) override { if (c != EOF && pos) pos--; }
+public:
+    istringstream() = default;
+    explicit istringstream(const string &s) : buf(s) {}
+    string str() const { return buf; }
+    void str(const string &s) { buf = s; pos = 0; clear(); }
+};
+
+class stringstream : public ostringstream {
+public:
+    using ostringstream::ostringstream;
+};
+}

@@ -83,7 +83,7 @@ function memoryRows() {
 export default {
     id: 'inspector', title: 'Kernel Inspector', icon: 'chip',
     create(desktop) {
-        const win = new Window({ title: 'Kernel Inspector', x: 120, y: 30, w: 640, h: 470, icon: 'chip', minW: 420, minH: 260 });
+        const win = new Window({ title: this.title, x: 120, y: 30, w: 640, h: 470, icon: 'chip', minW: 420, minH: 260 });
         const tabs = win.add(new Tabs(6, 6, 100, 100, TABS, () => refresh()));
         const list = win.add(new ListView(0, 0, 100, 100, { columns: KV }));
         const procs = win.add(new ListView(0, 0, 100, 100, { columns: [{ title: 'Process', w: 140 }], onSelect: () => refreshPages() }));

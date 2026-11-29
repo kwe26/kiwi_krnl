@@ -1,0 +1,22 @@
+LIBRARY GDI32.dll
+EXPORTS
+TextOutA@20
+Rectangle@20
+CreateSolidBrush@4
+SelectObject@8
+SetTextColor@8
+CreateFontIndirectW@4
+GetDeviceCaps@8
+SetMapMode@8
+GetTextMetricsW@8
+GetTextExtentPoint32W@16
+GetTextExtentExPointW@28
+ExtTextOutW@32
+StartDocW@8
+StartPage@4
+EndPage@4
+EndDoc@4
+DeleteDC@4
+DeleteObject@4
+
+

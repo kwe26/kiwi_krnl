@@ -131,6 +131,7 @@ export class LineEditor {
     readCooked(prompt) {
         if (!this._lines) this._lines = { buf: '', eof: false };
         const st = this._lines;
+        sys.write(1, prompt);                 /* persistent pipe shells need visible prompts */
         for (;;) {
             const i = st.buf.indexOf('\n');
             if (i >= 0) {

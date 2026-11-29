@@ -1,4 +1,4 @@
-/* The classic 16-color palette and the "3D" UI scheme of early-90s desktops. */
+/* Classic 16-color constants plus a Windows 11-style modern UI scheme. */
 #ifndef _GFX_COLORS_H
 #define _GFX_COLORS_H
 
@@ -19,22 +19,28 @@
 #define GFX_AQUA         0x00FFFF
 #define GFX_WHITE        0xFFFFFF
 
-/* UI scheme */
-#define UI_DESKTOP       GFX_TEAL
-#define UI_FACE          GFX_SILVER       /* button / window face */
-#define UI_HILIGHT       GFX_WHITE        /* top-left bevel */
-#define UI_LIGHT         0xDFDFDF
-#define UI_SHADOW        GFX_GRAY         /* bottom-right bevel */
-#define UI_DKSHADOW      GFX_BLACK
-#define UI_TITLE         GFX_NAVY         /* active title bar */
-#define UI_TITLE2        0x1084D0         /* active title gradient end */
-#define UI_TITLE_INACT   GFX_GRAY
-#define UI_TITLE_INACT2  0xB5B5B5
+/* Modern dark UI scheme. Legacy 16-color constants above remain available. */
+#define UI_DESKTOP       0x1F1F1F
+#define UI_FACE          0x202020         /* window and control surface */
+#define UI_HILIGHT       0x3A3A3A         /* subtle top edge / hover */
+#define UI_LIGHT         0x3A3A3A
+#define UI_SHADOW        0x0A0A0A
+#define UI_DKSHADOW      0x0A0A0A
+#define UI_TITLE         0x202020         /* transparent-looking title bar */
+#define UI_TITLE2        0x202020
+#define UI_TITLE_INACT   0x1F1F1F
+#define UI_TITLE_INACT2  0x1F1F1F
 #define UI_TITLE_TEXT    GFX_WHITE
-#define UI_TEXT          GFX_BLACK
-#define UI_SELECT        GFX_NAVY         /* selection background */
+#define UI_TEXT          GFX_WHITE
+#define UI_SELECT        0x0067C0         /* Windows 11 accent */
 #define UI_SELECT_TEXT   GFX_WHITE
-#define UI_FIELD         GFX_WHITE        /* edit / list background */
-#define UI_DISABLED      GFX_GRAY
+#define UI_FIELD         0x2B2B2B         /* edit / list background */
+#define UI_DISABLED      0x7A7A7A
+#define UI_ACCENT        0x4CC2FF
+#define UI_ACCENT_HOVER  0x60CDFF
+#define UI_HOVER         0x333333
+#define UI_OUTLINE       0x3A3A3A
+#define UI_WINDOW        0x202020
+#define UI_TASKBAR       0x1C1C1C
 
 #endif

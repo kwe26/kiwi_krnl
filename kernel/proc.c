@@ -1,6 +1,11 @@
 /*
- * Processes: creation (fork / exec / spawn), ELF loading with #! scripts,
- * exit/wait, a round-robin scheduler and the idle thread.
+ * Processes and threads: creation (fork / exec / spawn / thread), ELF
+ * loading with #! scripts, exit/wait, a round-robin scheduler and the idle
+ * thread.
+ *
+ * An address space (struct vmspace) is shared by a process and all of its
+ * threads, and is reference counted.  Threads get their own kernel stack,
+ * register frame and TLS base (%fs).
  *
  * The kernel is not preemptible: interrupts are off while in kernel mode
  * (except in the idle thread), and the timer only forces a reschedule when
@@ -11,6 +16,7 @@
 #define KSTACK_SIZE 16384
 #define MAX_ARGS    64
 #define MAX_ARGLEN  4096
+#define FUTEX_WAITERS 64
 
 struct proc procs[NPROC];
 struct proc *current;
@@ -18,6 +24,18 @@ int need_resched;
 static struct proc *idle;
 static int next_pid = 1;
 static uint8_t fpu_init_state[512] __attribute__((aligned(16)));
+
+/* zombie threads whose kernel stacks can only be freed after we have
+ * switched away from them */
+static struct proc *dead_list;
+
+struct futex_waiter {
+    struct vmspace *vm;
+    uint32_t addr;
+    struct proc *p;
+};
+
+static struct futex_waiter futex_waiters[FUTEX_WAITERS];
 
 extern void switch_context(uint32_t *save, uint32_t new_esp);
 extern void trap_return(void);
@@ -49,6 +67,45 @@ struct proc *proc_by_pid(int pid)
     return 0;
 }
 
+/* ---- address spaces ---- */
+struct vmspace *vm_create(void)
+{
+    struct vmspace *vm = kzalloc(sizeof *vm);
+    if (!vm)
+        return 0;
+    vm->pd = vmm_new_pd();
+    if (!vm->pd) {
+        kfree(vm);
+        return 0;
+    }
+    vm->refs = 1;
+    vma_reset(vm);
+    return vm;
+}
+
+void vm_ref(struct vmspace *vm)
+{
+    if (vm)
+        vm->refs++;
+}
+
+static void vm_free(struct vmspace *vm)
+{
+    for (int i = 0; i < NFD; i++)
+        if (vm->fds[i]) {
+            file_close(vm->fds[i]);
+            vm->fds[i] = 0;
+        }
+    vmm_free_pd(vm, vm->pd);
+    kfree(vm);
+}
+
+void vm_unref(struct vmspace *vm)
+{
+    if (vm && --vm->refs <= 0)
+        vm_free(vm);
+}
+
 static struct proc *proc_alloc(void)
 {
     for (int i = 1; i < NPROC; i++) {
@@ -74,8 +131,14 @@ static struct proc *proc_alloc(void)
 
 static void proc_free(struct proc *p)
 {
+    if (p->vm) {
+        vm_unref(p->vm);
+        p->vm = 0;
+    }
     kfree((void *)p->kstack);
     kfree(p->fpu_raw);
+    p->kstack = 0;
+    p->fpu_raw = p->fpu = 0;
     p->state = P_UNUSED;
 }
 
@@ -112,15 +175,27 @@ static void switch_to(struct proc *next)
     current = next;
     if (next->kstack)
         tss_set_kstack(next->kstack + KSTACK_SIZE);
-    write_cr3(next->pd ? next->pd : kernel_pd);
+    tls_set_desc(next->tls_base);
+    write_cr3(next->vm ? next->vm->pd : kernel_pd);
     if (next->fpu)
         __asm__ volatile("fxrstor (%0)" :: "r"(next->fpu) : "memory");
     switch_context(&prev->kesp, next->kesp);
 }
 
+static void reclaim_dead(void)
+{
+    while (dead_list) {
+        struct proc *p = dead_list;
+        dead_list = p->next_dead;
+        p->next_dead = 0;
+        proc_free(p);
+    }
+}
+
 void schedule(void)
 {
     need_resched = 0;
+    reclaim_dead();
     int start = (int)(current - procs);
     struct proc *next = 0;
     for (int i = 1; i <= NPROC; i++) {
@@ -154,6 +229,17 @@ void wakeup(void *chan)
     }
 }
 
+void wakeup_n(void *chan, int n)
+{
+    for (int i = 0; i < NPROC && n > 0; i++) {
+        if (procs[i].state == P_BLOCKED && procs[i].wait_chan == chan) {
+            procs[i].state = P_READY;
+            need_resched = 1;
+            n--;
+        }
+    }
+}
+
 void idle_loop(void)
 {
     for (;;) {
@@ -177,11 +263,11 @@ struct elf_ph {
     uint32_t type, offset, vaddr, paddr, filesz, memsz, flags, align;
 };
 
-static int write_user(struct proc *p, uint32_t pd, uint32_t va, const void *src, uint32_t n)
+static int write_user(struct vmspace *vm, uint32_t va, const void *src, uint32_t n)
 {
     const uint8_t *s = src;
     while (n) {
-        uint8_t *pg = vmm_user_page(p, pd, va, 1);
+        uint8_t *pg = vmm_user_page(vm, vm->pd, va, 1);
         if (!pg)
             return -ENOMEM;
         uint32_t o = va & (PAGE_SIZE - 1);
@@ -194,7 +280,7 @@ static int write_user(struct proc *p, uint32_t pd, uint32_t va, const void *src,
     return 0;
 }
 
-static int load_elf(struct proc *p, uint32_t pd, const uint8_t *img, uint32_t len,
+static int load_elf(struct proc *p, struct vmspace *vm, const uint8_t *img, uint32_t len,
                     uint32_t *entry, uint32_t *brk)
 {
     const struct elf_hdr *h = (const struct elf_hdr *)img;
@@ -204,30 +290,38 @@ static int load_elf(struct proc *p, uint32_t pd, const uint8_t *img, uint32_t le
     if (h->phoff + (uint32_t)h->phnum * sizeof(struct elf_ph) > len)
         return -ENOEXEC;
     uint32_t end = USER_BASE;
+    /* Distinguish Kiwi native ELF from Linux i386 ELF. Linux translation
+     * is bound to the running compatd driver; stopping it disables Linux. */
+    int auto_linux = h->entry < USER_BASE;
     for (int i = 0; i < h->phnum; i++) {
         const struct elf_ph *ph = (const struct elf_ph *)(img + h->phoff) + i;
+        if (ph->type == 3) return -ENOEXEC; /* no dynamic interpreter */
         if (ph->type != 1 || ph->memsz == 0)
             continue;
-        if (ph->vaddr < USER_BASE || ph->vaddr + ph->memsz > USER_STACK_TOP - USER_STACK_MAX ||
+        if (ph->vaddr < USER_BASE) auto_linux = 1;
+        if (auto_linux && (!compatd_running() || p->uid)) return -ENODEV;
+        uint32_t min_vaddr = auto_linux ? PAGE_SIZE : USER_BASE;
+        if (ph->vaddr < min_vaddr || ph->vaddr + ph->memsz > USER_STACK_TOP - USER_STACK_MAX ||
             ph->filesz > ph->memsz || ph->offset + ph->filesz > len)
             return -ENOEXEC;
         /* touch every page (zeroed), then copy the file-backed part */
         for (uint32_t va = ph->vaddr & PAGE_MASK; va < ph->vaddr + ph->memsz; va += PAGE_SIZE)
-            if (!vmm_user_page(p, pd, va, 1))
+            if (!vmm_user_page(vm, vm->pd, va, 1))
                 return -ENOMEM;
-        int r = write_user(p, pd, ph->vaddr, img + ph->offset, ph->filesz);
+        int r = write_user(vm, ph->vaddr, img + ph->offset, ph->filesz);
         if (r < 0)
             return r;
         if (ph->vaddr + ph->memsz > end)
             end = ph->vaddr + ph->memsz;
     }
+    p->compat_linux = auto_linux;
     *entry = h->entry;
     *brk = ALIGN_UP(end, PAGE_SIZE);
     return 0;
 }
 
 /* lay out argc/argv/envp at the top of the new stack */
-static int setup_stack(struct proc *p, uint32_t pd, char **argv, int argc, uint32_t *sp_out)
+static int setup_stack(struct vmspace *vm, char **argv, int argc, uint32_t *sp_out)
 {
     uint32_t slen = 0;
     for (int i = 0; i < argc; i++)
@@ -252,14 +346,15 @@ static int setup_stack(struct proc *p, uint32_t pd, char **argv, int argc, uint3
     }
     w[3 + argc] = 0;                    /* argv terminator */
     w[4 + argc] = 0;                    /* empty envp */
-    int r = write_user(p, pd, sp, buf, size);
+    int r = write_user(vm, sp, buf, size);
     kfree(buf);
     *sp_out = sp;
     return r;
 }
 
 struct image {
-    uint32_t pd, entry, sp, brk;
+    struct vmspace *vm;
+    uint32_t entry, sp, brk;
 };
 
 static int load_program(struct proc *p, const char *path, char **argv, int argc,
@@ -309,18 +404,18 @@ static int load_program(struct proc *p, const char *path, char **argv, int argc,
         return load_program(p, interp, nargv, n, im, depth + 1);
     }
 
-    uint32_t pd = vmm_new_pd();
-    int r = pd ? 0 : -ENOMEM;
+    struct vmspace *vm = vm_create();
+    int r = vm ? 0 : -ENOMEM;
     if (r == 0)
-        r = load_elf(p, pd, img, len, &im->entry, &im->brk);
+        r = load_elf(p, vm, img, len, &im->entry, &im->brk);
     kfree(img);
     if (r == 0)
-        r = setup_stack(p, pd, argv, argc, &im->sp);
+        r = setup_stack(vm, argv, argc, &im->sp);
     if (r < 0) {
-        vmm_free_pd(p, pd);
+        vm_unref(vm);
         return r;
     }
-    im->pd = pd;
+    im->vm = vm;
     return 0;
 }
 
@@ -382,12 +477,13 @@ int proc_execve(struct regs *r, const char *path, char *const *uargv)
     struct image im;
     e = load_program(current, path, argv, argc, &im, 0);
     if (e == 0) {
-        uint32_t old = current->pd;
-        current->pd = im.pd;
-        write_cr3(im.pd);
-        vmm_free_pd(current, old);
-        current->heap_start = current->brk = im.brk;
-        vma_reset(current);
+        struct vmspace *old = current->vm;
+        current->vm = im.vm;
+        write_cr3(im.vm->pd);
+        if (old)
+            vm_unref(old);
+        current->vm->heap_start = current->vm->brk = im.brk;
+        current->tls_base = 0;
         current->iopl = 0;
         set_name(current, path, argv, argc);
         user_regs(r, im.entry, im.sp);
@@ -412,27 +508,24 @@ int proc_spawn(const struct kiwi_spawn *sp)
         return -EAGAIN;
     }
     p->ppid = current->pid;
+    p->uid = current->uid;
     p->pgid = sp->pgid == 0 ? current->pgid : sp->pgid < 0 ? p->pid : sp->pgid;
     strlcpy(p->cwd, current->cwd, sizeof p->cwd);
-    int map[3] = { sp->fd_in, sp->fd_out, sp->fd_err };
-    for (int i = 0; i < 3; i++) {
-        int src = map[i] >= 0 ? map[i] : i;
-        if (src < NFD && current->fds[src])
-            p->fds[i] = file_dup(current->fds[src]);
-    }
     struct image im;
     e = load_program(p, path, argv, argc, &im, 0);
     if (e < 0) {
-        for (int i = 0; i < 3; i++)
-            if (p->fds[i])
-                file_close(p->fds[i]);
         free_argv(argv, argc);
         proc_free(p);
         return e;
     }
-    p->pd = im.pd;
-    p->heap_start = p->brk = im.brk;
-    vma_reset(p);
+    p->vm = im.vm;
+    p->vm->heap_start = p->vm->brk = im.brk;
+    int map[3] = { sp->fd_in, sp->fd_out, sp->fd_err };
+    for (int i = 0; i < 3; i++) {
+        int src = map[i] >= 0 ? map[i] : i;
+        if (src < NFD && current->vm && current->vm->fds[src])
+            p->vm->fds[i] = file_dup(current->vm->fds[src]);
+    }
     set_name(p, path, argv, argc);
     free_argv(argv, argc);
     struct regs r;
@@ -447,26 +540,31 @@ int proc_fork(struct regs *r)
     struct proc *p = proc_alloc();
     if (!p)
         return -EAGAIN;
-    uint32_t pd = vmm_new_pd();
-    if (!pd || vmm_copy_space(p, pd, current->pd) < 0) {
-        vmm_free_pd(p, pd);
+    struct vmspace *vm = vm_create();
+    if (!vm || vmm_copy_space(vm, vm->pd, current->vm->pd) < 0) {
+        if (vm)
+            vm_unref(vm);
         proc_free(p);
         return -ENOMEM;
     }
-    p->pd = pd;
+    p->vm = vm;
     p->ppid = current->pid;
+    p->uid = current->uid;
     p->pgid = current->pgid;
-    p->heap_start = current->heap_start;
-    p->brk = current->brk;
+    vm->heap_start = current->vm->heap_start;
+    vm->brk = current->vm->brk;
     p->iopl = current->iopl;
-    p->nvma = current->nvma;
-    p->mmap_next = current->mmap_next;
-    memcpy(p->vma, current->vma, sizeof p->vma);
+    p->compat_linux = current->compat_linux;
+    p->compat_trace = current->compat_trace;
+    p->tls_base = current->tls_base;
+    vm->nvma = current->vm->nvma;
+    vm->mmap_next = current->vm->mmap_next;
+    memcpy(vm->vma, current->vm->vma, sizeof vm->vma);
     strlcpy(p->cwd, current->cwd, sizeof p->cwd);
     strlcpy(p->name, current->name, sizeof p->name);
     for (int i = 0; i < NFD; i++)
-        if (current->fds[i])
-            p->fds[i] = file_dup(current->fds[i]);
+        if (current->vm->fds[i])
+            vm->fds[i] = file_dup(current->vm->fds[i]);
     __asm__ volatile("fxsave (%0)" :: "r"(p->fpu) : "memory");
     struct regs cr = *r;
     cr.eax = 0;
@@ -480,16 +578,15 @@ void proc_start_init(const char *path)
     struct proc *p = proc_alloc();
     p->pgid = p->pid;
     strlcpy(p->cwd, "/", sizeof p->cwd);
-    for (int i = 0; i < 3; i++)
-        p->fds[i] = file_console();
     char *argv[2] = { (char *)path, 0 };
     struct image im;
     int e = load_program(p, path, argv, 1, &im, 0);
     if (e < 0)
-        panic("cannot start %s (error %d)", path, e);
-    p->pd = im.pd;
-    p->heap_start = p->brk = im.brk;
-    vma_reset(p);
+        kpanic(KP_BAD_BOOT, 0, "cannot start %s (error %d)", path, e);
+    p->vm = im.vm;
+    p->vm->heap_start = p->vm->brk = im.brk;
+    for (int i = 0; i < 3; i++)
+        p->vm->fds[i] = file_console();
     set_name(p, path, argv, 1);
     struct regs r;
     user_regs(&r, im.entry, im.sp);
@@ -501,33 +598,36 @@ void do_exit(int status)
 {
     struct proc *p = current;
     if (p->pid == 1)
-        panic("init exited with status %x", status);
-    for (int i = 0; i < NFD; i++) {
-        if (p->fds[i]) {
-            file_close(p->fds[i]);
-            p->fds[i] = 0;
-        }
-    }
-    uint32_t pd = p->pd;
-    p->pd = 0;
-    write_cr3(kernel_pd);
-    vmm_free_pd(p, pd);
-
-    struct proc *init = proc_by_pid(1);
-    for (int i = 0; i < NPROC; i++) {
-        if (procs[i].state != P_UNUSED && procs[i].ppid == p->pid) {
-            procs[i].ppid = 1;
-            if (procs[i].state == P_ZOMBIE)
-                wakeup(init);
-        }
-    }
+        kpanic(KP_CRITICAL_PROCESS_DIED, 0, "init exited with status %x", status);
     p->exit_status = status;
     p->state = P_ZOMBIE;
-    struct proc *parent = proc_by_pid(p->ppid);
-    if (parent)
-        wakeup(parent);
+    struct vmspace *vm = p->vm;
+    p->vm = 0;
+    if (vm) {
+        write_cr3(kernel_pd);
+        vm_unref(vm);
+    }
+    /* threads have no parent to wait for them: their kernel stack can only
+     * be released once we are running somewhere else */
+    if (p->is_thread) {
+        p->next_dead = dead_list;
+        dead_list = p;
+    } else {
+        struct proc *init = proc_by_pid(1);
+        for (int i = 0; i < NPROC; i++) {
+            if (procs[i].state != P_UNUSED && procs[i].ppid == p->pid) {
+                procs[i].ppid = 1;
+                if (procs[i].state == P_ZOMBIE)
+                    wakeup(init);
+            }
+        }
+        struct proc *parent = proc_by_pid(p->ppid);
+        if (parent)
+            wakeup(parent);
+    }
+    wakeup(p);
     schedule();
-    panic("zombie scheduled");
+    kpanic(KP_SCHEDULER_FAULT, 0, "zombie scheduled");
 }
 
 int proc_waitpid(int pid, int *ustatus, int options)
@@ -536,7 +636,7 @@ int proc_waitpid(int pid, int *ustatus, int options)
         int have = 0;
         for (int i = 0; i < NPROC; i++) {
             struct proc *c = &procs[i];
-            if (c->state == P_UNUSED || c == idle || c->ppid != current->pid)
+            if (c->state == P_UNUSED || c == idle || c->is_thread || c->ppid != current->pid)
                 continue;
             if (pid > 0 && c->pid != pid)
                 continue;
@@ -568,6 +668,7 @@ int proc_kill(int pid, int sig)
         return -EPERM;
     if (sig == 0)
         return 0;
+    if (p->pid == gpu_driver_pid()) return -EPERM;
     p->killed = sig;
     if (p->state == P_BLOCKED) {
         p->wake_tick = 0;
@@ -598,8 +699,8 @@ int proc_list(struct kiwi_procinfo *buf, int max)
         pi.pgid = p->pgid;
         pi.state = p->state == P_ZOMBIE ? PSTATE_ZOMBIE :
                    p->state == P_BLOCKED ? PSTATE_BLOCKED : PSTATE_RUNNING;
-        pi.resident = p->resident;
-        pi.compressed = p->compressed;
+        pi.resident = p->vm ? p->vm->resident : 0;
+        pi.compressed = p->vm ? p->vm->compressed : 0;
         pi.ticks = p->ticks;
         strlcpy(pi.name, p->name, sizeof pi.name);
         if (copy_to_user(buf + n, &pi, sizeof pi) < 0)
@@ -611,13 +712,123 @@ int proc_list(struct kiwi_procinfo *buf, int max)
 
 int proc_sbrk(int incr)
 {
-    struct proc *p = current;
-    uint32_t old = p->brk, nb = old + (uint32_t)incr;
+    struct vmspace *vm = current->vm;
+    if (!vm)
+        return -ENOMEM;
+    uint32_t old = vm->brk, nb = old + (uint32_t)incr;
     if ((incr > 0 && nb < old) || (incr < 0 && nb > old) ||
-        nb < p->heap_start || nb > MMAP_BASE)
+        nb < vm->heap_start || nb > MMAP_BASE)
         return -ENOMEM;
     if (nb < old)
-        vmm_unmap_range(p, p->pd, ALIGN_UP(nb, PAGE_SIZE), ALIGN_UP(old, PAGE_SIZE));
-    p->brk = nb;
+        vmm_unmap_range(vm, vm->pd, ALIGN_UP(nb, PAGE_SIZE), ALIGN_UP(old, PAGE_SIZE));
+    vm->brk = nb;
     return (int)old;
+}
+
+/* ---- threads and TLS ---- */
+int proc_thread_create(uint32_t entry, uint32_t stack_top, uint32_t arg, uint32_t tls_base)
+{
+    if (!current->vm || !entry || stack_top < USER_BASE || stack_top > USER_END)
+        return -EINVAL;
+    struct proc *p = proc_alloc();
+    if (!p)
+        return -EAGAIN;
+    vm_ref(current->vm);
+    p->vm = current->vm;
+    p->ppid = current->pid;
+    p->uid = current->uid;
+    p->pgid = current->pgid;
+    p->iopl = current->iopl;
+    p->compat_linux = current->compat_linux;
+    p->compat_trace = current->compat_trace;
+    p->tls_base = tls_base;
+    p->is_thread = 1;
+    strlcpy(p->cwd, current->cwd, sizeof p->cwd);
+    strlcpy(p->name, current->name, sizeof p->name);
+
+    /* entry(arg) with a zero return address */
+    uint32_t sp = (stack_top - 8) & ~15u;
+    uint8_t *pg = vmm_user_page(p->vm, p->vm->pd, sp, 1);
+    if (!pg) {
+        proc_free(p);
+        return -ENOMEM;
+    }
+    uint32_t *stk = (uint32_t *)(pg + (sp & (PAGE_SIZE - 1)));
+    stk[0] = 0;                         /* return address */
+    stk[1] = arg;
+    struct regs r;
+    user_regs(&r, entry, sp + 4);
+    if (tls_base)
+        r.fs = TLS_SEL;
+    setup_kstack(p, &r);
+    p->state = P_READY;
+    return p->pid;
+}
+
+int proc_set_thread_area(uint32_t base)
+{
+    if (base >= USER_END)
+        return -EINVAL;
+    current->tls_base = base;
+    tls_set_desc(base);
+    return 0;
+}
+
+int proc_futex(uint32_t *uaddr, int op, uint32_t val, uint32_t timeout_ms)
+{
+    int cmd = op & 0x7f;
+    struct vmspace *vm = current->vm;
+    if (!vm || !user_ok(uaddr, 4))
+        return -EFAULT;
+    if (cmd == 0 || cmd == 9) {                 /* FUTEX_WAIT */
+        if (*uaddr != val)
+            return -EAGAIN;
+        int slot = -1;
+        for (int i = 0; i < FUTEX_WAITERS; i++)
+            if (!futex_waiters[i].p) { slot = i; break; }
+        if (slot < 0)
+            return -EAGAIN;
+        futex_waiters[slot].vm = vm;
+        futex_waiters[slot].addr = (uint32_t)uaddr;
+        futex_waiters[slot].p = current;
+        current->wait_chan = &futex_waiters[slot];
+        current->state = P_BLOCKED;
+        current->wake_tick = timeout_ms ? ticks + (timeout_ms + 9) / 10 + 1 : 0;
+        schedule();
+        current->wait_chan = 0;
+        current->wake_tick = 0;
+        futex_waiters[slot].p = 0;
+        futex_waiters[slot].vm = 0;
+        if (current->killed)
+            return -EINTR;
+        return *uaddr == val ? -EAGAIN : 0;
+    }
+    if (cmd == 1 || cmd == 10) {                /* FUTEX_WAKE */
+        int woken = 0;
+        for (int i = 0; i < FUTEX_WAITERS && woken < (int)val; i++) {
+            struct futex_waiter *w = &futex_waiters[i];
+            if (w->p && w->vm == vm && w->addr == (uint32_t)uaddr) {
+                w->p->wake_tick = 0;
+                w->p->state = P_READY;
+                need_resched = 1;
+                woken++;
+            }
+        }
+        return woken;
+    }
+    return -ENOSYS;
+}
+
+int proc_mprotect(uint32_t addr, uint32_t len, int prot)
+{
+    struct vmspace *vm = current->vm;
+    if (!vm || !len || addr < PAGE_SIZE || addr + len < addr || addr + len > USER_END)
+        return -EINVAL;
+    return vmm_protect(vm, vm->pd, addr, len, prot);
+}
+
+/* ---- exported helpers for SYS_thread ---- */
+int proc_gettid(void)
+{
+    return current->pid;
 }
